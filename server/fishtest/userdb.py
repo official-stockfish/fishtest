@@ -14,6 +14,7 @@ from fishtest.constants import API_TOKEN_SCOPES
 from fishtest.http.cookie_session import session_matches_password
 from fishtest.lru_cache import lru_cache
 from fishtest.schemas import api_token_schema, user_schema
+from fishtest.schemas import tests_repo as tests_repo_schema
 
 DEFAULT_MACHINE_LIMIT = 16
 
@@ -343,6 +344,20 @@ class UserDb:
             user["tests_repo"] = gh.canonicalize_repo_url(user["tests_repo"])
         validate_user(user)
         self.users.replace_one({"_id": user["_id"]}, user)
+        self.clear_cache()
+
+    def save_tests_repo(self, username, tests_repo):
+        """Store the tests repository of a user and nothing else.
+
+        The caller can hold a copy of the user cached before another instance changed
+        the password, which save_user would write back.
+        """
+        tests_repo = gh.canonicalize_repo_url(tests_repo)
+        tests_repo_schema.validate(tests_repo)
+        self.users.update_one(
+            {"username": username},
+            {"$set": {"tests_repo": tests_repo}},
+        )
         self.clear_cache()
 
     def remove_user(self, user, rejector):
