@@ -12,7 +12,29 @@ from fishtest.rundb import RunDb
 def get_rundb():
     rundb = RunDb(db_name="fishtest_tests")
     atexit.register(rundb.conn.close)
+    _index_actions(rundb.db)
     return rundb
+
+
+_actions_indexed = []
+
+
+def _index_actions(db: Any) -> None:
+    """Give the test events the indexes production's have, once a process.
+
+    The test database keeps the events of every run, so without them an
+    event-log query reads the whole collection and, past its 2 s bound,
+    answers 503.
+    """
+    if _actions_indexed:
+        return
+    from unittest import mock
+
+    from utils import create_indexes
+
+    with mock.patch.object(create_indexes, "db", db):
+        create_indexes.create_actions_indexes()
+    _actions_indexed.append(True)
 
 
 def find_run(arg="username", value="TestRunDbUser"):
