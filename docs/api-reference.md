@@ -302,7 +302,8 @@ server can check that the worker holds that task.
 
 ## Read-only endpoints
 
-These endpoints take no worker credentials.
+These endpoints take no worker credentials. The MCP endpoint serves the same
+data to Model Context Protocol clients; see [MCP endpoint](mcp.md).
 
 Some requests need a login: the session cookie from `POST /login`, or an API
 token. Without one, they return HTTP 401 before any run is read, with a JSON
