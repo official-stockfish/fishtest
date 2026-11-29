@@ -559,6 +559,20 @@ class TestDocuments(unittest.TestCase):
         ):
             self.assertFalse(s.action_query_schema.is_valid(query), repr(query))
 
+    def test_action_query_numbers_are_json_numbers(self):
+        # NaN is no JSON number, at the top or in a list; an infinity is one.
+        for query in (
+            {"time": math.nan},
+            {"time": {"$gt": math.nan}},
+            {"time": {"$in": [1.0, math.nan]}},
+        ):
+            self.assertFalse(s.action_query_schema.is_valid(query), repr(query))
+        for query in ({"time": math.inf}, {"time": {"$lt": -math.inf}}):
+            self.assertTrue(s.action_query_schema.is_valid(query), repr(query))
+        self.assertEqual(
+            s.action_query_schema.load(b'{"time": 1e400}'), {"time": math.inf}
+        )
+
     def test_a_filter_integer_past_64_bits_is_compared_as_a_float(self):
         # JSON writes 10000000000000000000 and 1e19 alike, and MongoDB encodes
         # no integer past 64 bits: each is written as the float it is, one past

@@ -11,6 +11,7 @@ from unittest import mock
 import test_support
 from bson.objectid import ObjectId
 from pymongo import DESCENDING
+from pymongo.errors import ExecutionTimeout
 
 import fishtest.github_api as gh
 from fishtest.api import WORKER_VERSION
@@ -583,6 +584,11 @@ class CreateRunDBTest(unittest.TestCase):
         result = self.rundb._text_search_to_info_regex("ltc")
         self.assertEqual(result, r"\bltc\b")
 
+    def test_43b_text_search_to_info_regex_writes_a_nul_as_an_escape(self):
+        # MongoDB refuses a pattern holding a NUL, and matches one as \x00.
+        result = self.rundb._text_search_to_info_regex('a\x00b "c\x00 d"')
+        self.assertEqual(result, r"\ba\x00b\b|c\x00\ d")
+
     def test_44_text_search_to_info_regex_multiple_words(self):
         result = self.rundb._text_search_to_info_regex("ltc lmr")
         self.assertEqual(result, r"\bltc\b|\blmr\b")
@@ -875,6 +881,141 @@ class CreateRunDBTest(unittest.TestCase):
                     }
                 }
             )
+
+    def test_56_finished_runs_read_a_time_window(self):
+        # `last_updated` holds the window's start and `until` leaves out its
+        # end, on one user's runs, on several merged and on all of them.
+        now = datetime.now(UTC).replace(microsecond=0)
+        users = ["window-user-a", "window-user-b"]
+        docs = [
+            {
+                "_id": ObjectId(),
+                "finished": True,
+                "deleted": False,
+                "args": {"username": users[age % 2], "info": "window row"},
+                "last_updated": now - timedelta(minutes=age),
+            }
+            for age in range(4)
+        ]
+        self.rundb.runs.insert_many(docs)
+        start, end = now - timedelta(minutes=2), now - timedelta(minutes=1)
+        try:
+            for filters in (
+                {"username": users[0]},
+                {"usernames": users, "limit": 10},
+                {},
+            ):
+                finished_runs, count = self.rundb.get_finished_runs(
+                    **filters, last_updated=start, until=now
+                )
+                ages = [
+                    (now - run["last_updated"]) // timedelta(minutes=1)
+                    for run in finished_runs
+                    if run["args"]["username"] in users
+                ]
+                expected = [1, 2] if "username" not in filters else [2]
+                self.assertEqual(ages, expected, filters)
+                if filters:
+                    self.assertEqual(count, len(expected), filters)
+            finished_runs, _ = self.rundb.get_finished_runs(
+                usernames=users, limit=10, until=end
+            )
+            self.assertEqual(len(finished_runs), 2)
+        finally:
+            self.rundb.runs.delete_many({"args.username": {"$in": users}})
+
+    def test_57_finished_runs_read_the_runs_that_set_an_arch_filter(self):
+        now = datetime.now(UTC)
+        user = "arch-filter-user"
+        docs = [
+            {
+                "_id": ObjectId(),
+                "finished": True,
+                "deleted": False,
+                "args": {"username": user, "info": "arch row", **arch_filter},
+                "last_updated": now - timedelta(minutes=age),
+            }
+            for age, arch_filter in enumerate(
+                (
+                    {"arch_filter": "avx2"},
+                    {"arch_filter": ""},
+                    {"arch_filter": "avx2"},
+                    {"arch_filter": "icl"},
+                    {},
+                )
+            )
+        ]
+        self.rundb.runs.insert_many(docs)
+        try:
+            # A run that sets no filter, or an empty one, adds none.
+            arch_filters = self.rundb.get_finished_runs_arch_filters(
+                username=user, max_time_ms=2000
+            )
+            self.assertEqual(sorted(arch_filters), ["avx2", "icl"])
+            finished_runs, count = self.rundb.get_finished_runs(
+                username=user, arch_filters=["avx2"], max_time_ms=2000
+            )
+            self.assertEqual(count, 2)
+            self.assertEqual(
+                [run["_id"] for run in finished_runs], [docs[0]["_id"], docs[2]["_id"]]
+            )
+            # A count past its time bound is past it without the hint too, so
+            # it is not read again.
+            timeout = ExecutionTimeout("time limit exceeded")
+            with (
+                mock.patch.object(
+                    self.rundb.runs, "count_documents", side_effect=timeout
+                ) as count_documents,
+                self.assertRaises(ExecutionTimeout),
+            ):
+                self.rundb.get_finished_runs(username=user, max_time_ms=1)
+            count_documents.assert_called_once()
+        finally:
+            self.rundb.runs.delete_many({"args.username": user})
+
+    def test_58_finished_runs_read_the_runs_that_set_an_option(self):
+        user = "option-user"
+        options = [
+            ("Hash=16 nodestime=600", "Hash=16"),
+            ("Hash=16", "SyzygyPath=/a.b"),
+            ("nodestimeX=1", ""),
+            ("a+b=1", ""),
+            ("", "Threads=2 NODESTIME=10"),
+            ("aab=1", ""),
+        ]
+        docs = [
+            {
+                "_id": ObjectId(),
+                "finished": True,
+                "deleted": False,
+                "args": {"username": user, "new_options": new, "base_options": base},
+                "last_updated": datetime.now(UTC),
+            }
+            for new, base in options
+        ]
+        self.rundb.runs.insert_many(docs)
+        try:
+            # A name matched whole and whatever its case, in either engine's
+            # options, and as written: a pattern character matches itself.
+            for option, expected in (
+                ("nodestime", [0, 4]),
+                ("SYZYGYPATH", [1]),
+                ("a+b", [3]),
+                ("aab", [5]),
+                ("time", []),
+            ):
+                finished_runs, count = self.rundb.get_finished_runs(
+                    username=user, option=option
+                )
+                ids = {run["_id"] for run in finished_runs}
+                self.assertEqual(
+                    sorted(i for i, doc in enumerate(docs) if doc["_id"] in ids),
+                    expected,
+                    option,
+                )
+                self.assertEqual(count, len(expected), option)
+        finally:
+            self.rundb.runs.delete_many({"args.username": user})
 
     def test_60_has_run_pgns_matches_only_the_run_task_pgns(self):
         run_id = "0123456789abcdef01234567"

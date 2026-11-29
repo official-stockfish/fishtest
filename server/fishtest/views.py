@@ -1843,6 +1843,25 @@ def _contributors_sort_value(user: dict[str, Any], sort_key: str) -> Any:  # noq
         return 0
 
 
+def sort_contributors(
+    users: list[dict[str, Any]],
+    sort_param: str,
+    *,
+    reverse: bool | None = None,
+) -> None:
+    """Sort contributor entries as the contributors page orders them.
+
+    By the column `sort_param` names, in its default direction unless
+    `reverse` says, ties by username from a to z.
+    """
+    sort_key, default_reverse = _CONTRIBUTORS_SORT_MAP[sort_param]
+    users.sort(key=lambda u: str(u.get("username", "")).lower())
+    users.sort(
+        key=lambda u: _contributors_sort_value(u, sort_key),
+        reverse=default_reverse if reverse is None else reverse,
+    )
+
+
 def _contributors_common(  # noqa: C901, PLR0912, PLR0915
     request: _ViewContext,
     *,
@@ -1859,7 +1878,7 @@ def _contributors_common(  # noqa: C901, PLR0912, PLR0915
 
     if sort_param not in _CONTRIBUTORS_SORT_MAP:
         sort_param = _CONTRIBUTORS_DEFAULT_SORT
-    sort_key, default_reverse = _CONTRIBUTORS_SORT_MAP[sort_param]
+    _, default_reverse = _CONTRIBUTORS_SORT_MAP[sort_param]
 
     order_param, reverse = _normalize_sort_order(
         order_param,
@@ -1871,12 +1890,7 @@ def _contributors_common(  # noqa: C901, PLR0912, PLR0915
     all_users_unfiltered = list(collection.find())
     users_list = list(all_users_unfiltered)
 
-    # Stable two-pass sort: enforce username asc tie-breaker, then primary key.
-    users_list.sort(key=lambda u: str(u.get("username", "")).lower())
-    users_list.sort(
-        key=lambda u: _contributors_sort_value(u, sort_key),
-        reverse=reverse,
-    )
+    sort_contributors(users_list, sort_param, reverse=reverse)
 
     num_users = len(users_list)
 

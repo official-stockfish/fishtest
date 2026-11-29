@@ -263,6 +263,28 @@ for beat/update_task.
 
 ### Where the constants live
 
-Both `THREADPOOL_TOKENS` and `TASK_SEMAPHORE_SIZE` are defined in
+`THREADPOOL_TOKENS`, `TASK_SEMAPHORE_SIZE` and `MCP_CALLS_MAX` are defined in
 `fishtest/http/settings.py`, which imports only the standard library, so
 `app.py` and `rundb.py` both import it without an import cycle.
+
+## MCP tool-call cap
+
+An instance that serves the MCP endpoint reads at most
+`MCP_CALLS_MAX` (8) tool calls at once, each in one threadpool token. The
+gate is non-blocking, as the `task_semaphore` gate is: a call past the cap
+does not wait for a token, and the client gets a tool error asking it to
+retry. Tool calls therefore hold at most 8 of the 200 tokens, and the pages
+and API routes the same instance serves keep the rest.
+
+A call's token covers all of its work: its arguments checked against the
+tool's contract, a refusal worded, the database read, and the result's
+strings cleared, checked against the contract and written as JSON. The event
+loop counts the calls and, under `2026-07-28`, looks up the tool's input
+schema by name for the SDK's header check, so a page of runs, which takes
+milliseconds to finish, does not delay the other requests the instance
+serves. The SDK writes the response on the event loop, the result's
+structured content beside its JSON text: about 30 ms for the largest result a
+contract admits, 200 events each holding a 5120-character message, 13 MB.
+
+The cap is per instance, not per client. Per-client limits belong to the
+reverse proxy, which sees the client address first.

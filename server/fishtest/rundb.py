@@ -13,7 +13,7 @@ import regex
 from bson.codec_options import CodecOptions
 from bson.objectid import ObjectId
 from pymongo import DESCENDING, MongoClient
-from pymongo.errors import OperationFailure
+from pymongo.errors import ExecutionTimeout, OperationFailure
 from valgebra import ValidationError
 
 import fishtest.github_api as gh
@@ -81,6 +81,20 @@ _UNFINISHED_RUNS_STATS_PROJECTION = {
     "tasks.last_updated": 1,
     "tasks.num_games": 1,
     "tasks.stats": 1,
+}
+
+# The time a run's arch filter may take to search a worker's arch: a bound
+# against a pattern that backtracks without end, which no legitimate arch
+# string reaches. A search past it gives the run to the worker.
+# See https://github.com/official-stockfish/fishtest/pull/2428#issuecomment-3715147268
+ARCH_SEARCH_TIMEOUT = 0.1
+
+# The kinds of test a run is, by the arguments it stores: an SPRT test, an
+# SPSA tune, or a test of a fixed number of games. No index holds them.
+RUN_KINDS = {
+    "sprt": {"args.sprt": {"$exists": True}},
+    "spsa": {"args.spsa": {"$exists": True}},
+    "fixed": {"args.sprt": {"$exists": False}, "args.spsa": {"$exists": False}},
 }
 
 
@@ -1004,17 +1018,29 @@ class RunDb:
         ltc_only=False,
         last_updated=None,
         max_count=None,
+        until=None,
+        arch_filters=None,
+        option="",
+        kind=None,
+        branch="",
+        max_time_ms=None,
     ):
         if limit is not None and limit <= 0:
             raise ValueError("limit must be None or a positive integer")
 
         projection = {"tasks": 0, "bad_tasks": 0, "args.spsa.param_history": 0}
 
+        # The per-user merge reads the filters the finished-runs page sets.
         if (
             usernames is not None
             and len(usernames) > 1
             and not text
             and limit is not None
+            and arch_filters is None
+            and not option
+            and kind is None
+            and not branch
+            and max_time_ms is None
         ):
             merge_window = max(skip + limit, 1)
             fanout_budget = len(usernames) * merge_window
@@ -1028,6 +1054,7 @@ class RunDb:
                     yellow_only=yellow_only,
                     ltc_only=ltc_only,
                     last_updated=last_updated,
+                    until=until,
                     max_count=max_count,
                 )
 
@@ -1039,6 +1066,11 @@ class RunDb:
             yellow_only=yellow_only,
             ltc_only=ltc_only,
             last_updated=last_updated,
+            until=until,
+            arch_filters=arch_filters,
+            option=option,
+            kind=kind,
+            branch=branch,
         )
         hint = self._finished_runs_hint_name(
             username=username,
@@ -1073,6 +1105,11 @@ class RunDb:
                     yellow_only=yellow_only,
                     ltc_only=ltc_only,
                     last_updated=last_updated,
+                    until=until,
+                    arch_filters=arch_filters,
+                    option=option,
+                    kind=kind,
+                    branch=branch,
                 )
                 q["args.info"] = {"$regex": info_regex, "$options": "i"}
                 hint = self._finished_runs_hint_name(
@@ -1091,7 +1128,44 @@ class RunDb:
             projection=projection,
             hint=hint,
             max_count=max_count,
+            max_time_ms=max_time_ms,
         )
+
+    def get_finished_runs_arch_filters(
+        self,
+        *,
+        username="",
+        text="",
+        success_only=False,
+        yellow_only=False,
+        ltc_only=False,
+        last_updated=None,
+        until=None,
+        option="",
+        kind=None,
+        branch="",
+        max_time_ms=None,
+    ):
+        """Return the distinct arch filters the finished runs the filters select set.
+
+        A run that sets none, and so admits every worker, adds none. No index
+        holds the filters, so MongoDB reads each selected run.
+        """
+        q = self._build_finished_runs_query(
+            username=username,
+            text=text,
+            success_only=success_only,
+            yellow_only=yellow_only,
+            ltc_only=ltc_only,
+            last_updated=last_updated,
+            until=until,
+            option=option,
+            kind=kind,
+            branch=branch,
+        )
+        q["args.arch_filter"] = {"$gt": ""}
+        kwargs = {} if max_time_ms is None else {"maxTimeMS": max_time_ms}
+        return self.runs.distinct("args.arch_filter", q, **kwargs)
 
     @staticmethod
     def _text_search_to_info_regex(text):
@@ -1119,7 +1193,9 @@ class RunDb:
         if not tokens:
             return None
 
-        return "|".join(tokens)
+        # re.escape leaves a NUL as it is, which MongoDB refuses in a pattern,
+        # and matches one written as \x00.
+        return "|".join(tokens).replace("\x00", r"\x00")
 
     def _build_finished_runs_query(
         self,
@@ -1131,6 +1207,11 @@ class RunDb:
         yellow_only=False,
         ltc_only=False,
         last_updated=None,
+        until=None,
+        arch_filters=None,
+        option="",
+        kind=None,
+        branch="",
     ):
         q: dict[str, object] = {"finished": True, "deleted": False}
         if usernames is not None:
@@ -1148,8 +1229,27 @@ class RunDb:
             q["is_green"] = True
         if yellow_only:
             q["is_yellow"] = True
+        # A run last updated at `last_updated` or after, and before `until`.
+        window = {}
         if last_updated is not None:
-            q["last_updated"] = {"$gte": last_updated}
+            window["$gte"] = last_updated
+        if until is not None:
+            window["$lt"] = until
+        if window:
+            q["last_updated"] = window
+        if arch_filters is not None:
+            q["args.arch_filter"] = {"$in": list(arch_filters)}
+        if option:
+            # A run whose engines start with the UCI option set: `Name=Value`
+            # pairs separated by spaces, the name matched whole and whatever
+            # its case, as UCI reads it. No index holds the options.
+            name = {"$regex": f"(^| ){re.escape(option)}=", "$options": "i"}
+            q["$or"] = [{"args.new_options": name}, {"args.base_options": name}]
+        if kind is not None:
+            q.update(RUN_KINDS[kind])
+        if branch:
+            # The branch or commit under test, matched whole. No index holds it.
+            q["args.new_tag"] = branch
         return q
 
     def _finished_runs_hint_name(
@@ -1174,7 +1274,9 @@ class RunDb:
             return "finished_ltc_runs"
         return "finished_runs"
 
-    def _find_finished_runs_rows(self, q, *, skip, limit, projection, hint):
+    def _find_finished_runs_rows(
+        self, q, *, skip, limit, projection, hint, max_time_ms=None
+    ):
         if hint not in self.get_runs_index_names():
             hint = None
 
@@ -1185,6 +1287,8 @@ class RunDb:
         }
         if limit is not None:
             find_kwargs["limit"] = limit
+        if max_time_ms is not None:
+            find_kwargs["max_time_ms"] = max_time_ms
         if hint:
             find_kwargs["hint"] = hint
 
@@ -1209,6 +1313,7 @@ class RunDb:
         projection,
         hint,
         max_count=None,
+        max_time_ms=None,
     ):
         count_hint = hint if hint in self.get_runs_index_names() else None
         count_kwargs = {}
@@ -1216,9 +1321,14 @@ class RunDb:
             count_kwargs["hint"] = count_hint
         if max_count is not None:
             count_kwargs["limit"] = max_count
+        if max_time_ms is not None:
+            count_kwargs["maxTimeMS"] = max_time_ms
 
         try:
             count = self.runs.count_documents(q, **count_kwargs)
+        except ExecutionTimeout:
+            # A count past its time bound is past it with any index.
+            raise
         except OperationFailure as e:
             print(
                 f"RunDb.get_finished_runs: hint={hint!r} failed ({e}); retrying without hint",
@@ -1245,6 +1355,7 @@ class RunDb:
             limit=effective_limit,
             projection=projection,
             hint=hint,
+            max_time_ms=max_time_ms,
         )
         return [rows, count]
 
@@ -1268,6 +1379,7 @@ class RunDb:
         yellow_only,
         ltc_only,
         last_updated,
+        until,
         max_count,
     ):
         merge_window = max(skip + limit, 1)
@@ -1282,6 +1394,7 @@ class RunDb:
                 yellow_only=yellow_only,
                 ltc_only=ltc_only,
                 last_updated=last_updated,
+                until=until,
             )
             remaining_cap = None
             if max_count is not None:
@@ -1572,12 +1685,11 @@ After fixing the issues you can unblock the worker at
             arch_filter = run["args"].get("arch_filter", "")
             if arch_filter != "":
                 arch_filter_re = self.compile_regex(arch_filter)
-                # We use a timeout to protect against redos attacks.
-                # The timeout of 100ms should never trigger with a legitimate
-                # arch string.
-                # See https://github.com/official-stockfish/fishtest/pull/2428#issuecomment-3715147268
                 try:
-                    if arch_filter_re.search(worker_arch, timeout=0.1) is None:
+                    found = arch_filter_re.search(
+                        worker_arch, timeout=ARCH_SEARCH_TIMEOUT
+                    )
+                    if found is None:
                         continue
                 except Exception as e:
                     message = (
