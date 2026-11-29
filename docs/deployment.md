@@ -202,8 +202,9 @@ Environment="MCP_PATH=/mcp"
 ```
 
 The endpoint answers requests for the host of `FISHTEST_URL`, which the unit
-sets, and nginx routes `/mcp` to 8002 (see below). Removing the override and
-restarting 8002 takes the endpoint down; every other route is unchanged.
+sets, and nginx routes `/mcp` to 8002 (see below). Before enabling it, run the
+stored document audit with `--mcp`. Removing the override and restarting 8002
+takes the endpoint down; every other route is unchanged.
 
 ### Uvicorn flags
 
@@ -882,6 +883,26 @@ It checks every unfinished run, user, worker and net, and the `books`,
 database (default `fishtest_new`), and `--limit` caps the documents read from
 each collection.
 
+`--mcp` also reads every document the MCP endpoint publishes, each through its
+tool's result contract:
+
+- every run, finished or not, as its `get_run` summary;
+- each test that has played a game as its `get_elo` estimate and its
+  `get_run_stats` statistics;
+- each SPSA tune as its `get_spsa` parameters;
+- each test run's workers as its `get_run_consistency` result, in a second
+  pass that reads the runs' tasks;
+- every stored action as a `search_actions` event;
+- every active task's worker as a `list_active_workers` row;
+- every net as a `list_networks` row;
+- every contributor, all time and this month, as a `list_contributors` row.
+
+Run it before setting `MCP_PATH`. An estimate takes milliseconds, so on a full
+database the audit takes minutes; it prints its progress to stderr every
+10,000 runs. Once the
+endpoint serves, a result its contract refuses is logged as an error naming the
+tool, the call's arguments, and the path and code of the first failure.
+
 The report gives the documents checked and failing per group, then each failure
 by group, path and code, with the `_id` of the first document that has it. A
 list index prints as `[*]`, so one field failing across many tasks counts under
@@ -898,6 +919,10 @@ What a failure costs depends on where the server validates the document:
 | `kvstore books` | every 15 minutes, with the other internal structures | logged to the event log |
 | `kvstore legacy_usernames` | at startup | the entries that fail are dropped and logged |
 | `kvstore github_api_cache` | at startup | the server starts with an empty cache and logs it |
+| `mcp get_run vN`, `mcp get_elo vN`, `mcp get_run_stats vN` | each MCP tool call that reads the run | the call is a tool error; a run missing a field the tool reads is a JSON-RPC internal error |
+| `mcp get_run_consistency` | each `get_run_consistency` call on the run | the call is a tool error |
+| `mcp list_networks` | each `list_networks` call whose page holds the net | the call is a tool error |
+| `mcp list_contributors user_cache`, `mcp list_contributors top_month` | each `list_contributors` call whose page holds the user | the call is a tool error |
 
 A failing user, worker or net must be corrected before the deploy. A failing
 run is only logged, and stops being checked when it finishes.
