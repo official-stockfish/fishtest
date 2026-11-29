@@ -872,6 +872,27 @@ def _build_tri_rows(tri: dict, sprt: dict, *, has_sprt: bool) -> dict:
     return tri_rows
 
 
+def game_statistics(results: dict) -> tuple[dict, dict]:
+    """Return the trinomial and the pentanomial statistics of a run's results.
+
+    The stats page and the MCP endpoint read the same numbers. The pentanomial
+    statistics are empty where the results hold no pentanomial.
+    """
+    z975 = stat_util.Phi_inv(0.975)
+    nelo_divided_by_nt = LLRcalc.nelo_divided_by_nt
+    tri = _build_trinomial_stats(results, z975, nelo_divided_by_nt)
+    if "pentanomial" not in results:
+        return tri, {}
+    pent = _build_pentanomial_stats(
+        results,
+        z975=z975,
+        var3=tri["var3"],
+        draw_ratio=tri["draw_ratio"],
+        nelo_divided_by_nt=nelo_divided_by_nt,
+    )
+    return tri, pent
+
+
 def build_tests_stats_context(run: dict) -> dict:
     """Build a template-friendly stats payload for tests_stats."""
     args = run.get("args", {})
@@ -880,21 +901,8 @@ def build_tests_stats_context(run: dict) -> dict:
     has_pentanomial = "pentanomial" in results
     has_spsa = "spsa" in args
 
-    z975 = stat_util.Phi_inv(0.975)
     nelo_divided_by_nt = LLRcalc.nelo_divided_by_nt
-
-    tri = _build_trinomial_stats(results, z975, nelo_divided_by_nt)
-    pent = (
-        _build_pentanomial_stats(
-            results,
-            z975=z975,
-            var3=tri["var3"],
-            draw_ratio=tri["draw_ratio"],
-            nelo_divided_by_nt=nelo_divided_by_nt,
-        )
-        if has_pentanomial
-        else {}
-    )
+    tri, pent = game_statistics(results)
 
     sigma = (
         pent.get("stdev5_per_game", tri["stdev3"]) if has_pentanomial else tri["stdev3"]

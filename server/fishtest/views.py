@@ -2257,6 +2257,25 @@ def _sorted_contributors(
     return ordered
 
 
+def sort_contributors(
+    users: list[dict[str, Any]],
+    sort_param: str,
+    *,
+    reverse: bool | None = None,
+) -> None:
+    """Sort contributor entries in place as the contributors page orders them.
+
+    By the column `sort_param` names, in its default direction unless
+    `reverse` says, ties by username from a to z.
+    """
+    sort_key, default_reverse = _CONTRIBUTORS_SORT_MAP[sort_param]
+    users[:] = _sorted_contributors(
+        users,
+        sort_key=sort_key,
+        reverse=default_reverse if reverse is None else reverse,
+    )
+
+
 def _ranked_contributors(users: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{**user, "_rank": idx} for idx, user in enumerate(users, start=1)]
 
