@@ -35,6 +35,7 @@ Two directories under `/var/www/fishtest` are shared with nginx:
 | `FISHTEST_STATIC_DIR` | No | the package's `static/` | Override the directory mounted at `/static` |
 | `GH_TOKEN` | No | -- | GitHub token sent with the server's GitHub API calls, for a higher rate limit |
 | `OPENAPI_URL` | No | (empty) | Set to `/openapi.json` to enable `/docs` and `/redoc` (development-only) |
+| `MCP_PATH` | No | (empty) | Set to a path such as `/mcp` to serve the read-only MCP endpoint there, for requests naming a local host or the host of `FISHTEST_URL` |
 | `UVICORN_WORKERS` | No | -- | On the primary, an integer other than `1` stops the server at startup |
 | `WEB_CONCURRENCY` | No | -- | Read in place of `UVICORN_WORKERS` when that is unset |
 
@@ -56,7 +57,7 @@ too.
 |----------|------|------------------|
 | Primary | 8000 | Scheduler, GitHub master SHA refresh, aggregated data, cache flush; the worker API except PGN uploads; the run actions (`/tests/run`, `modify`, `stop`, `approve`, `purge`, `delete`); every other `/api/` and `/tests/` path |
 | Secondary | 8001 | The `/tests` homepage, net uploads (`/upload`, `/api/upload_net/`), and every path no other backend takes |
-| Secondary | 8002 | `/api/actions`, `/api/active_runs`, `/api/calc_elo`; the `/api/nn/`, `/api/pgn/` and `/api/run_pgns/` downloads; `/tests/finished`, `/tests/machines`, `/tests/user`; `/contributors` |
+| Secondary | 8002 | `/api/actions`, `/api/active_runs`, `/api/calc_elo`; the `/api/nn/`, `/api/pgn/` and `/api/run_pgns/` downloads; `/tests/finished`, `/tests/machines`, `/tests/user`; `/contributors`; the MCP endpoint |
 | Secondary | 8003 | PGN uploads (`/api/upload_pgn`) -- 3 Uvicorn workers (production override) |
 
 A secondary answers the worker API except `/api/upload_pgn`, and the run
@@ -88,7 +89,7 @@ flowchart LR
     end
     nginx -->|Worker API| primary
     nginx -->|/tests| tests
-    nginx -->|Read-only UI and API| readonly
+    nginx -->|Read-only UI and API, /mcp| readonly
     nginx -->|/api/upload_pgn| pgn
 ```
 
@@ -205,6 +206,20 @@ Then reload and restart:
 sudo systemctl daemon-reload
 sudo systemctl restart fishtest@{8000..8003}
 ```
+
+### MCP endpoint override
+
+The MCP endpoint is served by 8002, with the read-only API. Create
+`/etc/systemd/system/fishtest@8002.service.d/mcp.conf`:
+
+```ini
+[Service]
+Environment="MCP_PATH=/mcp"
+```
+
+The endpoint answers requests for the host of `FISHTEST_URL`, which the unit
+sets, and nginx routes `/mcp` to 8002 (see below). Removing the override and
+restarting 8002 takes the endpoint down; every other route is unchanged.
 
 ### Uvicorn flags
 
@@ -406,6 +421,14 @@ map $uri $backends {
 # below).
 limit_req_zone $binary_remote_addr zone=api_token:10m rate=1r/s;
 
+# The MCP endpoint: a rate limit per client address and a log naming each
+# call's method and tool (see its location below).
+limit_req_zone $binary_remote_addr zone=mcp:10m rate=2r/s;
+
+log_format mcp '$remote_addr [$time_local] "$request" $status $body_bytes_sent '
+               '"$http_mcp_method" "$http_mcp_name" "$http_user_agent" '
+               '$upstream_response_time';
+
 server {
     listen      443 ssl;
     listen [::]:443 ssl;
@@ -550,6 +573,33 @@ server {
         proxy_redirect           off;
 
         proxy_pass               http://backend_8000;
+    }
+
+    # The MCP endpoint and its server card, on 8002. A location of their own,
+    # so a gate, limit or log on `location /` never applies to them, and
+    # nothing here changes what `location /` inherits: nginx inherits a
+    # `limit_req` or an `access_log` only on a level that sets none.
+    location ~ ^/mcp(/server-card)?$ {
+        limit_req                zone=mcp burst=20 nodelay;
+        limit_req_status         429;
+        access_log               /var/log/nginx/access.log main;
+        access_log               /var/log/nginx/mcp.log mcp;
+        client_max_body_size     64k;
+
+        proxy_set_header Host               $http_host;
+        proxy_set_header X-Real-IP          $remote_addr;
+        proxy_set_header X-Forwarded-For    $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto  $scheme;
+        proxy_set_header X-Forwarded-Host   $host;
+        proxy_set_header X-Forwarded-Port   $server_port;
+        proxy_set_header Connection         "";
+        proxy_http_version       1.1;
+        proxy_connect_timeout    2s;
+        proxy_send_timeout       30s;
+        proxy_read_timeout       60s;
+        proxy_redirect           off;
+
+        proxy_pass               http://backend_8002;
     }
 
     location / {

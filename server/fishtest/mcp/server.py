@@ -12,7 +12,7 @@ reaches the database or the client. A call naming a tool the server does not
 list is a JSON-RPC error, `-32602`, one whose arguments hold a lone surrogate
 is `-32700`, as the 2025-11-25 era answers its body, and a failure in a tool's
 read is `-32603` with no text of its own. `fishtest.mcp.refusals` words a
-refusal.
+refusal, and `fishtest.mcp.transport` serves the server over HTTP.
 """
 
 from __future__ import annotations
