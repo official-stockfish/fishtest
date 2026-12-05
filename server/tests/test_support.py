@@ -181,6 +181,22 @@ def make_test_client(*, rundb: Any, include_api: bool, include_views: bool):
     return TestClient(app)
 
 
+def set_session(client: Any, session: dict[str, object]) -> None:
+    """Give a test client a signed session with exactly this content."""
+    from itsdangerous import TimestampSigner
+
+    from fishtest.http.cookie_session import (
+        SESSION_COOKIE_NAME,
+        session_secret_key,
+    )
+    from fishtest.http.session_middleware import _encode_cookie_value
+
+    signer = TimestampSigner(session_secret_key())
+    # Drop the cookie a login set, so the request carries this session alone.
+    client.cookies.delete(SESSION_COOKIE_NAME)
+    client.cookies.set(SESSION_COOKIE_NAME, _encode_cookie_value(session, signer))
+
+
 def ensure_active_user(userdb: Any, username: str) -> str:
     """Create the user if needed, and return the password of the active user."""
     if userdb.users.find_one({"username": username}) is None:
@@ -204,21 +220,22 @@ def forget_blocked_users(userdb: Any) -> None:
 
 
 def authenticate_client(client: Any, *, username: str) -> None:
-    """Give a test client a signed session, skipping the login form."""
-    from itsdangerous import TimestampSigner
+    """Log a test client in as an active user, skipping the login form.
 
+    A session needs a user record, so a user that does not exist is created.
+    """
     from fishtest.http.cookie_session import (
-        SESSION_COOKIE_NAME,
-        session_secret_key,
+        SESSION_STAMP_KEY,
+        password_stamp,
     )
-    from fishtest.http.session_middleware import _encode_cookie_value
 
-    signer = TimestampSigner(session_secret_key())
-    # Drop the cookie a login set, so the request carries this session alone.
-    client.cookies.delete(SESSION_COOKIE_NAME)
-    client.cookies.set(
-        SESSION_COOKIE_NAME,
-        _encode_cookie_value({"user": username}, signer),
+    password = ensure_active_user(client.app.state.userdb, username)
+    set_session(
+        client,
+        {
+            "user": username,
+            SESSION_STAMP_KEY: password_stamp(username, password),
+        },
     )
 
 
