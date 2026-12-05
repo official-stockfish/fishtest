@@ -759,6 +759,37 @@ def bson_numbers(query: Any) -> Any:
     return query
 
 
+# The action log filters an anonymous client may run: the ones
+# static/js/notifications.js sends. Each is scoped to runs, which the run_id
+# index answers, and names only actions and list sizes the script uses. Each is
+# a filter `action_query_schema` admits, and its numbers are ones MongoDB
+# stores as given.
+ANONYMOUS_ACTIONS_RUN_IDS_MAX = 20  # designCapacity in notifications.js
+anonymous_action_name = Literal["finished_run", "stop_run", "delete_run", "new_run"]
+action_query_number = union(
+    Validator(Annotated[int, not_bool, at.Ge(INT64.start), at.Le(INT64.stop - 1)]),
+    finite_float,
+)
+anonymous_actions_query_schema = Validator(
+    {
+        "run_id": union(
+            run_id,
+            {
+                "$in": Annotated[
+                    list[Annotated[object, run_id]],
+                    at.MaxLen(ANONYMOUS_ACTIONS_RUN_IDS_MAX),
+                ]
+            },
+        ),
+        "action?": union(
+            anonymous_action_name,
+            {"$in": Annotated[list[anonymous_action_name], at.MaxLen(4)]},
+        ),
+        "time?": {"$gte": action_query_number},
+    }
+)
+
+
 # A fixed-length list is the native literal: typing has no syntax for it.
 worker_info_fields = {
     "uname": str,

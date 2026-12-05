@@ -286,8 +286,8 @@ page.
 UI GET responses also emit `Cache-Control`: the default is
 `no-cache, private`, auth-sensitive pages use `no-store`, and explicit
 route-level overrides such as `/tests/machines` can still set a short
-`max-age`. This keeps dynamic cache policy server-authoritative and prevents
-shared caches such as nginx `proxy_cache` from storing personalized UI
+`private, max-age`. This keeps dynamic cache policy server-authoritative and
+prevents shared caches such as nginx `proxy_cache` from storing personalized UI
 responses.
 
 **Reverse-proxy cache boundary.** nginx should respect those application
@@ -336,6 +336,8 @@ so the lifecycle is expressed in the response body:
 
 - **200** -- swap the response content and keep polling.
 - **204** -- no content; htmx skips the swap and keeps polling.
+- **204 with `HX-Redirect`** -- the login gate refused the poll; htmx navigates
+  the tab to the login page before any swap decision.
 - **200 with a driver-removing element** -- terminal state. The response
   includes `poll_stop_fragment.html.j2`, which renders
   `<div id="{poller_id}" hx-swap-oob="delete"></div>` and removes the driver.

@@ -445,6 +445,8 @@ response body, by removing that element:
 
 - **200** -- swap the response content, continue polling.
 - **204** -- no content change; htmx skips the swap, continues polling.
+- **204 with `HX-Redirect`** -- the login gate refused the poll; htmx navigates
+  the tab to the login page before any swap decision.
 - **200 with a driver-removing element** -- terminal state:
 
 ```jinja
@@ -591,6 +593,8 @@ Most test files import `test_support`, which provides:
   rendered HTML.
 - `require_fastapi()`: imports FastAPI and the test client, skipping the test
   when the server dependencies are missing.
+- `authenticate_client(client, username=...)`: gives a test client a signed
+  session without the login form.
 
 User-facing UI route modules also reuse `ui_user_test_case.py` for shared
 client setup, login helpers, run creation, and DB cleanup.
@@ -612,6 +616,7 @@ validation fails.
 | `test_views_contributors.py` | Contributors search, rank jump, sorting, and HTMX state sync |
 | `test_views_detail.py` | `/tests/view/{id}` detail polling, `/tests/tasks/{id}`, and task UI assets |
 | `test_views_finished.py` | Finished-runs search and pagination |
+| `test_views_login_gate.py` | What an anonymous client gets from pages, fragments, polls, and read APIs |
 | `test_views_helpers.py` | Shared pagination, parameter, and merge helpers |
 | `test_views_machines.py` | Machines helper behavior plus `/tests/machines` HTTP contracts |
 | `test_views_run.py` | Run-form validation, SPSA parsing, permissions, and run action routes |

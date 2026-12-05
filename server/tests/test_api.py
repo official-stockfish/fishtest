@@ -17,13 +17,18 @@ from fishtest.schemas import REPORT_LIMIT
 
 try:
     from fishtest.api import ACTIONS_BODY_MAX, WORKER_VERSION
-    from fishtest.schemas import ACTION_MESSAGE_SIZE, ACTION_QUERY_LIST_MAX
+    from fishtest.schemas import (
+        ACTION_MESSAGE_SIZE,
+        ACTION_QUERY_LIST_MAX,
+        ANONYMOUS_ACTIONS_RUN_IDS_MAX,
+    )
     from fishtest.util import worker_name
 except ModuleNotFoundError:  # pragma: no cover
     ACTIONS_BODY_MAX = None  # type: ignore[assignment]
     WORKER_VERSION = None  # type: ignore[assignment]
     ACTION_MESSAGE_SIZE = None  # type: ignore[assignment]
     ACTION_QUERY_LIST_MAX = None  # type: ignore[assignment]
+    ANONYMOUS_ACTIONS_RUN_IDS_MAX = None  # type: ignore[assignment]
     worker_name = None  # type: ignore[assignment]
 
 
@@ -65,6 +70,13 @@ class TestHttpApi(unittest.TestCase):
             include_api=True,
             include_views=False,
         )
+        # A filter other than the ones notifications.js sends needs a login.
+        cls.login_client = test_support.make_test_client(
+            rundb=cls.rundb,
+            include_api=True,
+            include_views=False,
+        )
+        test_support.authenticate_client(cls.login_client, username=cls.username)
 
         cls.worker_info = {
             "uname": "Linux",
@@ -271,7 +283,7 @@ class TestHttpApi(unittest.TestCase):
 
     def test_a_body_that_is_not_standard_json_is_refused(self):
         # The tokens the API reference lists as not JSON, at the worker boundary
-        # and at the anonymous one.
+        # and at the filter one.
         bodies = {
             "NaN": b'{"n": NaN}',
             "Infinity": b'{"n": Infinity}',
@@ -280,10 +292,13 @@ class TestHttpApi(unittest.TestCase):
             "byte order mark": b"\xef\xbb\xbf{}",
             "nesting past the depth limit": b"[" * 250 + b"]" * 250,
         }
-        for path in ("/api/request_version", "/api/actions"):
+        for path, client in (
+            ("/api/request_version", self.client),
+            ("/api/actions", self.login_client),
+        ):
             for name, body in bodies.items():
                 with self.subTest(path=path, body=name):
-                    response = self.client.post(
+                    response = client.post(
                         path,
                         content=body,
                         headers={"content-type": "application/json"},
@@ -979,7 +994,10 @@ class TestHttpApi(unittest.TestCase):
         self.assertIn(run_id, body)
 
     def test_actions_post(self):
-        response = self.client.post("/api/actions", json={})
+        response = self.client.post(
+            "/api/actions",
+            json={"run_id": "64e74776a170cb1f26fa3930"},
+        )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers.get("access-control-allow-origin"), "*")
         self.assertEqual(
@@ -1013,7 +1031,7 @@ class TestHttpApi(unittest.TestCase):
         # back for a query the endpoint still accepts.
         marker = f"actions query probe {datetime.now(UTC).isoformat()}"
         self.rundb.actiondb.log_message(username=self.username, message=marker)
-        response = self.client.post(
+        response = self.login_client.post(
             "/api/actions",
             json={"action": "log_message", "username": self.username},
         )
@@ -1029,7 +1047,7 @@ class TestHttpApi(unittest.TestCase):
             ({"message": marker, "time": {"$lt": 10**20}}, [marker]),
             ({"message": marker, "task_id": 2**63}, []),
         ):
-            response = self.client.post("/api/actions", json=query)
+            response = self.login_client.post("/api/actions", json=query)
             self.assertEqual(response.status_code, 200, query)
             self.assertEqual([action["message"] for action in response.json()], found)
 
@@ -1039,7 +1057,7 @@ class TestHttpApi(unittest.TestCase):
             self.rundb.actiondb.log_message(
                 username=self.username, message=f"actions order probe {stamp} {order}"
             )
-        response = self.client.post(
+        response = self.login_client.post(
             "/api/actions",
             json={"action": "log_message", "username": self.username},
         )
@@ -1067,12 +1085,12 @@ class TestHttpApi(unittest.TestCase):
             {"action": {"$gt": {"nested": "document"}}},
             [],
         ):
-            response = self.client.post("/api/actions", json=query)
+            response = self.login_client.post("/api/actions", json=query)
             self.assertEqual(response.status_code, 400, repr(query))
             self.assertIn("error", response.json())
 
     def test_actions_rejects_a_body_that_is_not_json(self):
-        response = self.client.post(
+        response = self.login_client.post(
             "/api/actions",
             content=b"{",
             headers={"content-type": "application/json"},
@@ -1088,17 +1106,22 @@ class TestHttpApi(unittest.TestCase):
         self.assertIn("error", response.json())
 
     def test_actions_answers_the_largest_client_query(self):
-        # The widest filter static/js/notifications.js builds: every run id the
-        # client's LRU holds, which the list cap bounds.
+        # The widest filter static/js/notifications.js builds: every run id its
+        # LRU holds. A login lifts the list to the schema's cap.
         query = {
             "action": {"$in": ["finished_run", "stop_run", "delete_run"]},
-            "run_id": {"$in": ["0" * 24] * ACTION_QUERY_LIST_MAX},
+            "run_id": {"$in": ["0" * 24] * ANONYMOUS_ACTIONS_RUN_IDS_MAX},
         }
         response = self.client.post("/api/actions", json=query)
         self.assertEqual(response.status_code, 200)
+        query["run_id"]["$in"] = ["0" * 24] * ACTION_QUERY_LIST_MAX
+        response = self.client.post("/api/actions", json=query)
+        self.assertEqual(response.status_code, 401)
+        response = self.login_client.post("/api/actions", json=query)
+        self.assertEqual(response.status_code, 200)
 
     def test_actions_refuses_a_filter_without_explaining_it(self):
-        # An anonymous caller gets a fixed answer rather than a report, and the
+        # A refused filter gets a fixed answer rather than a report, and the
         # check stops at the first failure: a report that reads every failure
         # costs time linear in the body.
         from unittest import mock
@@ -1111,7 +1134,7 @@ class TestHttpApi(unittest.TestCase):
             "action_query_schema",
             wraps=api_module.action_query_schema,
         ) as schema:
-            response = self.client.post("/api/actions", json=query)
+            response = self.login_client.post("/api/actions", json=query)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(
             response.json()["error"],
@@ -1129,7 +1152,9 @@ class TestHttpApi(unittest.TestCase):
             "action_query_schema",
             wraps=api_module.action_query_schema,
         ) as schema:
-            response = self.client.post("/api/actions", json={"action": "new_run"})
+            response = self.login_client.post(
+                "/api/actions", json={"action": "new_run"}
+            )
         self.assertEqual(response.status_code, 200)
         schema.load.assert_called_once()
         schema.is_valid_json.assert_not_called()
