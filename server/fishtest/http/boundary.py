@@ -6,9 +6,14 @@ wiring for the UI and API layers.
 
 from __future__ import annotations
 
+import logging
+import math
+import threading
+import time
 from dataclasses import dataclass
+from functools import cached_property
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Final, Protocol, cast
 
 from starlette.requests import Request
 
@@ -29,10 +34,14 @@ from fishtest.http.dependencies import (
 )
 from fishtest.http.jinja import static_url
 from fishtest.http.open_graph import default_open_graph
-from fishtest.http.settings import SESSION_REMEMBER_ME_MAX_AGE_SECONDS
+from fishtest.http.settings import (
+    API_TOKEN_BURST,
+    API_TOKEN_RATE_PER_SECOND,
+    SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from starlette.responses import Response
 
@@ -83,6 +92,10 @@ class ApiRequestShim:
         self.host_url = str(request.base_url).rstrip("/")
         self.remote_addr = request.client.host if request.client else None
         self.response = SimpleNamespace(headers={})
+        # Seconds until the user's API token may make a request.
+        self.token_retry_after = 0.0
+        # The scope of the request's API token, once `api_token_user` reads it.
+        self.token_scope: str | None = None
 
         try:
             self.rundb = get_rundb(request)
@@ -97,11 +110,92 @@ class ApiRequestShim:
         except DependencyNotInitializedError:
             self.actiondb = None
 
-    @property
-    def authenticated_userid(self) -> str | None:
-        """Return the logged-in username without touching the session contents."""
+    @cached_property
+    def session_userid(self) -> str | None:
+        """Return the active user of the session, if any.
+
+        A session is checked against the user record here because the middleware
+        that ends the session of a blocked user skips /api. Reads the session
+        without touching its contents.
+        """
         session = self._request.scope.get("session")
-        return authenticated_user_from_data(session) if session else None
+        user = authenticated_user_from_data(session) if session else None
+        if user and self.userdb is not None and self.userdb.is_active_user(user):
+            return user
+        return None
+
+    @cached_property
+    def api_token_user(self) -> str | None:
+        """Return the active user of the request's API token, if any.
+
+        Sets `token_scope` to the token's scope. A user past the API token rate
+        limit gets None, and `token_retry_after` the seconds until a request is
+        free.
+        """
+        scheme, _, token = self.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or self.userdb is None:
+            return None
+        grant = self.userdb.api_token_grant(token.strip())
+        if grant is None:
+            return None
+        self.token_scope = grant.scope
+        self.token_retry_after = api_token_rate_limit.wait(grant.username)
+        return None if self.token_retry_after else grant.username
+
+
+logger = logging.getLogger(__name__)
+
+
+class ApiTokenRateLimit:
+    """Bound the requests each user makes with an API token.
+
+    A token bucket per user: `rate` requests a second on average, `burst` at
+    once. The counts live in the process, so each server instance keeps its own.
+    A user who reaches the limit is logged at most once a minute.
+    """
+
+    _LOG_INTERVAL_S: Final = 60.0
+
+    def __init__(
+        self,
+        rate: float,
+        burst: int,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Start every user with a full burst."""
+        self._rate = rate
+        self._burst = float(burst)
+        self._clock = clock
+        self._lock = threading.Lock()
+        # username -> (allowance, time of the last request, time of the last log)
+        self._users: dict[str, tuple[float, float, float]] = {}
+
+    def wait(self, username: str) -> float:
+        """Spend one request of the user, or return the seconds until one is free."""
+        with self._lock:
+            now = self._clock()
+            allowance, last, logged = self._users.get(
+                username,
+                (self._burst, now, -math.inf),
+            )
+            allowance = min(self._burst, allowance + (now - last) * self._rate)
+            if allowance >= 1:
+                self._users[username] = (allowance - 1, now, logged)
+                return 0.0
+            if now - logged >= self._LOG_INTERVAL_S:
+                logger.warning("API token rate limit reached for user: %s", username)
+                logged = now
+            self._users[username] = (allowance, now, logged)
+            return (1 - allowance) / self._rate
+
+    def clear(self) -> None:
+        """Forget every user's count."""
+        with self._lock:
+            self._users.clear()
+
+
+api_token_rate_limit = ApiTokenRateLimit(API_TOKEN_RATE_PER_SECOND, API_TOKEN_BURST)
 
 
 async def get_request_shim(

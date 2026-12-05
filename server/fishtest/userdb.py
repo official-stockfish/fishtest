@@ -1,13 +1,54 @@
-from datetime import UTC, datetime
+import hashlib
+import re
+import secrets
+import string
+import zlib
+from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 
 from pymongo import ASCENDING
 from valgebra import ValidationError
 
 import fishtest.github_api as gh
+from fishtest.constants import API_TOKEN_SCOPES
 from fishtest.lru_cache import lru_cache
-from fishtest.schemas import user_schema
+from fishtest.schemas import api_token_schema, user_schema
 
 DEFAULT_MACHINE_LIMIT = 16
+
+# 43 base62 characters, 256 random bits, then their CRC-32 in 6 base62
+# characters. The checksum tells a token from a typo or from junk without a
+# database read, and lets a secret scanner match tokens offline.
+API_TOKEN_SHAPE = re.compile(r"fst_[0-9A-Za-z]{49}")
+_BASE62 = string.digits + string.ascii_uppercase + string.ascii_lowercase
+# A token's last use is stored to the hour, so its requests cost no write each.
+_API_TOKEN_LAST_USED_STEP = timedelta(hours=1)
+_API_TOKEN_RANDOM_LENGTH = 43
+_API_TOKEN_CHECKSUM_LENGTH = 6
+
+
+def _api_token_checksum(random_part):
+    number = zlib.crc32(random_part.encode())
+    digits = []
+    for _ in range(_API_TOKEN_CHECKSUM_LENGTH):
+        number, digit = divmod(number, len(_BASE62))
+        digits.append(_BASE62[digit])
+    return "".join(reversed(digits))
+
+
+def _new_api_token():
+    random_part = "".join(
+        secrets.choice(_BASE62) for _ in range(_API_TOKEN_RANDOM_LENGTH)
+    )
+    return f"fst_{random_part}{_api_token_checksum(random_part)}"
+
+
+def is_api_token(token):
+    """Report whether a string has the shape and the checksum of an API token."""
+    if not API_TOKEN_SHAPE.fullmatch(token):
+        return False
+    random_part = token[4 : 4 + _API_TOKEN_RANDOM_LENGTH]
+    return token[-_API_TOKEN_CHECKSUM_LENGTH:] == _api_token_checksum(random_part)
 
 
 def validate_user(user):
@@ -19,11 +60,34 @@ def validate_user(user):
         raise ValidationError(message) from None
 
 
+def _hash_api_token(token):
+    # A token is 256 random bits, so it cannot be guessed offline from its hash
+    # and a fast hash can serve as the lookup key.
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _is_active(user):
+    return not (user is None or user.get("blocked") or user.get("pending"))
+
+
+def _api_token_scopes(user):
+    approver = user is not None and "group:approvers" in user.get("groups", [])
+    return tuple(scope for scope in API_TOKEN_SCOPES if approver or scope != "admin")
+
+
+class ApiTokenGrant(NamedTuple):
+    """The user an API token acts for, and what it allows."""
+
+    username: str
+    scope: str
+
+
 class UserDb:
     def __init__(self, db):
         self.db = db
         self.users = self.db["users"]
         self.user_cache = self.db["user_cache"]
+        self.api_tokens = self.db["api_tokens"]
         self.top_month = self.db["top_month"]
 
     def clear_cache(self):
@@ -77,6 +141,125 @@ class UserDb:
             )
 
         return {"username": username, "authenticated": True}
+
+    def create_api_token(self, username, scope, lifetime_days):
+        """Replace the user's token of `scope` and return the new one.
+
+        Only the hash is stored, so this is the only time the token exists. A blocked
+        or pending user, or a scope the user may not hold, gets None and no token.
+        """
+        if not self.is_active_user(username) or scope not in self.api_token_scopes(
+            username,
+        ):
+            return None
+        token = _new_api_token()
+        now = datetime.now(UTC)
+        record = {
+            "token_hash": _hash_api_token(token),
+            "username": username,
+            "scope": scope,
+            "created_at": now,
+            "expires_at": now + timedelta(days=lifetime_days),
+        }
+        api_token_schema.validate(record)
+        self.api_tokens.replace_one(
+            {"username": username, "scope": scope},
+            record,
+            upsert=True,
+        )
+        print(f"API token created for user: {username}, scope: {scope}", flush=True)
+        return token
+
+    def revoke_api_token(self, username, *, scope=None, revoked_by=None):
+        """Remove the user's token of `scope`, or every token of the user.
+
+        Report whether there was one. `revoked_by` names an approver who ends
+        another user's tokens.
+        """
+        query = {"username": username}
+        if scope is not None:
+            query["scope"] = scope
+        # delete_many: without the unique index, concurrent creates can leave two.
+        deleted = self.api_tokens.delete_many(query).deleted_count
+        if deleted:
+            of = f", scope: {scope}" if scope is not None else ""
+            by = f", by: {revoked_by}" if revoked_by else ""
+            print(f"API token revoked for user: {username}{of}{by}", flush=True)
+        return bool(deleted)
+
+    def revoke_presented_api_token(self, token):
+        """Delete the token a holder presents, and report whether it existed.
+
+        Whoever finds a leaked token ends it this way, without its owner's login.
+        """
+        if not is_api_token(token):
+            return False
+        record = self.api_tokens.find_one_and_delete(
+            {"token_hash": _hash_api_token(token)},
+        )
+        if record is None:
+            return False
+        print(
+            "API token revoked by a holder for user: "
+            f"{record['username']}, scope: {record['scope']}",
+            flush=True,
+        )
+        return True
+
+    def get_api_tokens(self, username):
+        """Return the user's tokens, each record under its scope."""
+        return {
+            record["scope"]: record
+            for record in self.api_tokens.find({"username": username})
+        }
+
+    def _login_state(self, username):
+        # The database and not the per-process user cache, so a block reaches
+        # every instance at once. Anonymous requests never get here.
+        return self.users.find_one(
+            {"username": username},
+            {"blocked": 1, "pending": 1, "groups": 1},
+        )
+
+    def is_active_user(self, username):
+        """Report whether a user exists and is neither blocked nor pending."""
+        return _is_active(self._login_state(username))
+
+    def api_token_scopes(self, username):
+        """Return the scopes the user may hold a token of: `admin` for an approver."""
+        return _api_token_scopes(self._login_state(username))
+
+    def api_token_grant(self, token):
+        """Return the active user a token acts for and its scope, or None.
+
+        None for a token that is malformed, unknown or expired, whose user is
+        blocked or pending, or whose scope the user may no longer hold.
+        """
+        if not is_api_token(token):
+            return None
+        record = self.api_tokens.find_one({"token_hash": _hash_api_token(token)})
+        now = datetime.now(UTC)
+        # The TTL index deletes an expired token within a minute or so.
+        if record is None or now >= record["expires_at"]:
+            return None
+        username = record["username"]
+        user = self._login_state(username)
+        if not _is_active(user):
+            # A block written outside the app leaves the token, and an unblock
+            # would bring it back, so it ends here.
+            self.revoke_api_token(username)
+            return None
+        if record["scope"] not in _api_token_scopes(user):
+            # An approver's `admin` token ends when the user leaves the group.
+            self.revoke_api_token(username, scope=record["scope"])
+            return None
+        last_used = record.get("last_used_at")
+        if last_used is None or now - last_used >= _API_TOKEN_LAST_USED_STEP:
+            self.api_tokens.update_one(
+                {"_id": record["_id"]},
+                {"$set": {"last_used_at": now}},
+            )
+        return ApiTokenGrant(username, record["scope"])
 
     def get_users(self):
         return self.users.find(sort=[("_id", ASCENDING)])
@@ -153,6 +336,8 @@ class UserDb:
         if result.deleted_count > 0:
             # User successfully deleted
             self.clear_cache()
+            # The username can be registered again.
+            self.revoke_api_token(user["username"])
             # logs rejected users to the server
             print(
                 f"user: {user['username']} with email: {user['email']} was rejected by: {rejector}",

@@ -20,7 +20,7 @@ system is shaped, and reference tables to look a fact up in.
 | Explanation | [Architecture](architecture.md) | All contributors | Server structure, module map, request flow, startup/shutdown |
 | Explanation | [Threading model](threading-model.md) | Backend contributors | Async/sync boundaries, threadpool usage, rules for new code |
 | Explanation | [Worker](worker.md) | Worker contributors | Worker architecture, task lifecycle, API usage |
-| Reference | [Worker API reference](api-reference.md) | Worker and integration developers | Worker API endpoints, protocol invariants, error shapes |
+| Reference | [API reference](api-reference.md) | Worker and integration developers | Worker API endpoints, read-only API access, API tokens, protocol invariants, error shapes |
 | Reference | [UI routes](ui-reference.md) | UI contributors | UI routes, view dispatch pipeline, htmx fragment dispatch, session/CSRF/auth |
 | Reference | [Templates](templates.md) | UI contributors | Jinja2 environment, template catalog (page + fragment), context contracts |
 | Reference | [External references](references.md) | All developers | FastAPI, Starlette, Jinja2, htmx, Python, MongoDB, and tooling references |

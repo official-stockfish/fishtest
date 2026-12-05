@@ -149,7 +149,36 @@ def make_test_client(*, rundb: Any, include_api: bool, include_views: bool):
         include_api=include_api,
         include_views=include_views,
     )
+    if include_api:
+        from fishtest.http.boundary import api_token_rate_limit
+
+        api_token_rate_limit.clear()
+    # A block a test wrote to the database stays cached for up to 2 s; each
+    # client starts from the database, so no test inherits another's block.
+    forget_blocked_users(rundb.userdb)
     return TestClient(app)
+
+
+def ensure_active_user(userdb: Any, username: str) -> str:
+    """Create the user if needed, and return the password of the active user."""
+    if userdb.users.find_one({"username": username}) is None:
+        userdb.create_user(
+            username,
+            "test-session-password",
+            f"{username.lower()}@example.com",
+            "",
+        )
+        userdb.users.update_one({"username": username}, {"$set": {"pending": False}})
+        userdb.clear_cache()
+    return userdb.users.find_one({"username": username})["password"]
+
+
+def forget_blocked_users(userdb: Any) -> None:
+    """Drop the cached lists of blocked users, as their expiry does."""
+    from fishtest.http import middleware
+
+    userdb.get_blocked.cache_clear()
+    middleware._blocked_cache.timestamp = None
 
 
 def authenticate_client(client: Any, *, username: str) -> None:

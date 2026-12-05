@@ -43,7 +43,7 @@ nav:
       - Threading model: threading-model.md
       - Worker: worker.md
   - Reference:
-      - Worker API: api-reference.md
+      - API: api-reference.md
       - UI routes: ui-reference.md
       - Templates: templates.md
       - External references: references.md
@@ -119,7 +119,7 @@ plugins:
           - threading-model.md: The async and sync boundaries, the threadpool, and the rules for new code.
           - worker.md: The worker's architecture, task lifecycle, and use of the server API.
         Reference:
-          - api-reference.md: The worker API endpoints, the protocol invariants, and the error shapes.
+          - api-reference.md: The worker and read-only API endpoints, API tokens, the protocol invariants, and the error shapes.
           - ui-reference.md: The UI routes, the view dispatch pipeline, htmx fragment dispatch, and session, CSRF and auth.
           - templates.md: The Jinja2 environment, the page and fragment template catalog, and each template's context contract.
           - references.md: The FastAPI, Starlette, Jinja2, htmx, Python, MongoDB and tooling references the code relies on.

@@ -1,8 +1,8 @@
-# Worker API Reference
+# API Reference
 
 The `/api` routes serve two clients: workers, which authenticate on every call
 and drive a task from assignment to its last batch, and readers such as the
-web UI and external tools, which need no account.
+web UI and external tools, which need a login or an API token for some reads.
 
 ## Protocol invariants
 
@@ -291,8 +291,11 @@ server can check that the worker holds that task.
 
 These endpoints take no worker credentials.
 
-Some requests need a web login: the session cookie from `POST /login`. Without
-one, they return HTTP 401 with a JSON error payload before any run is read.
+Some requests need a login: the session cookie from `POST /login`, or an API
+token. Without one, they return HTTP 401 before any run is read, with a JSON
+error payload, a `WWW-Authenticate: Bearer` header, and `Cache-Control:
+no-store`. The session of a blocked or removed user counts as no login. An
+answer that needed a login also carries `Cache-Control: no-store`.
 
 | Endpoint | Without a login |
 |---|---|
@@ -307,10 +310,70 @@ one, they return HTTP 401 with a JSON error payload before any run is read.
 | `GET /api/pgn/{id}` | Served |
 | `GET /api/run_pgns/{id}` | Served |
 | `GET /api/rate_limit` | Served |
+| `POST /api/revoke_token` | Served |
 
 A run is recent when its ID was created within the last
 `ANONYMOUS_RUN_MAX_AGE_DAYS` days (`http/settings.py`). The age comes from the
 ObjectId, whether or not the run has finished.
+
+### API tokens
+
+A script identifies its user with an API token in the `Authorization` header:
+
+```bash
+curl -H "Authorization: Bearer $FISHTEST_TOKEN" \
+  "https://tests.stockfishchess.org/api/get_task/$RUN_ID/0"
+```
+
+- A user creates, replaces, and revokes their tokens on the `/user` page. A
+  token has one scope, and a user has at most one token of each. Each scope
+  also allows what the scopes above it in the table allow:
+
+  | Scope | Allows |
+  |---|---|
+  | `read` | the requests in this section that need a login |
+  | `write` | the requests that change data |
+  | `admin` | the requests that need an approver |
+
+- A token on a request that needs a higher scope returns HTTP 403 with
+  `WWW-Authenticate: Bearer error="insufficient_scope", scope="SCOPE"`, which
+  names the scope the request needs (RFC 6750, section 3.1).
+- Only an approver creates an `admin` token. An `admin` token whose user is no
+  longer an approver is deleted the next time it is used.
+- The page shows a new token once. The server stores only its SHA-256 hash.
+- A token stops working at the end of the lifetime chosen when it is created,
+  one of `API_TOKEN_LIFETIMES_DAYS` (`http/settings.py`). The database then
+  deletes it.
+- A token is `fst_` and 49 letters and digits: 43 random characters, then their
+  CRC-32 (zlib) in 6 base-62 digits, `0-9A-Z` then `a-z`, most significant
+  first. A secret scanner matches `fst_[0-9A-Za-z]{49}` and checks the last 6
+  characters offline. The server refuses a token whose checksum fails without
+  reading the database.
+- Changing the password, being blocked or unblocked, and removal of the account
+  revoke every token, so a user is never unblocked with a working one. A blocked
+  or pending user cannot create a token.
+- A token whose user is blocked or removed in the database, outside the app, is
+  deleted the next time it is used.
+- Requests that need a login or a token are limited per user, whether a
+  session or a token of any scope makes them, and per server instance:
+  `API_TOKEN_RATE_PER_SECOND` a second on average, in bursts of up to
+  `API_TOKEN_BURST` (`http/settings.py`). Past the limit they return HTTP 429
+  with `Retry-After` and `Cache-Control: no-store`. Requests that need neither
+  are not counted.
+- The `/user` page shows when each token was last used, to the hour.
+- An approver revokes every token of a user on the user's `/user/{username}`
+  page.
+- Whoever holds a token can end it without a login, with
+  [`POST /api/revoke_token`](#post-apirevoke_token). A token found in a public
+  place, such as a published script, is ended this way.
+- Only the endpoints in this section accept a token. Web pages and worker
+  endpoints do not.
+- A token in a query string is ignored.
+- An unknown, expired, or revoked token, or the token of a blocked or pending
+  user, counts as no credential: public requests are served and the rest return
+  HTTP 401 with `WWW-Authenticate: Bearer error="invalid_token"`.
+- Browser pages on other origins cannot send the header, because these endpoints
+  answer no preflight request.
 
 ### GET /api/active_runs
 
@@ -416,6 +479,19 @@ Downloads the games of every task of a run as one gzip file. `id` must be
 ### GET /api/rate_limit
 
 Returns the server's GitHub API rate limit.
+
+### POST /api/revoke_token
+
+Ends the API token in the JSON body, `{"token": "fst_..."}`, without a login.
+The answer is `{}` with HTTP 200 whether or not the token existed, so it tells
+nothing about a token (RFC 7009, section 2.2). A body over 1 KiB is a `413`; a
+body that is not a JSON object with one `token` string is a `400`. The server
+log names the owner of a token that ended.
+
+```bash
+curl -X POST -H "Content-Type: application/json" \
+  -d '{"token": "fst_..."}' https://tests.stockfishchess.org/api/revoke_token
+```
 
 ## Validation
 

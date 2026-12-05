@@ -46,6 +46,17 @@ UI_STATE_COOKIE_MAX_AGE_SECONDS: int = 60 * 60 * 24 * 400
 # Details: docs/ui-reference.md (section: "Anonymous access").
 ANONYMOUS_RUN_MAX_AGE_DAYS: int = 30
 
+# The lifetimes a user chooses from when creating an API token.
+# Details: docs/api-reference.md (section: "API tokens").
+API_TOKEN_LIFETIMES_DAYS: tuple[int, ...] = (30, 90, 365)
+API_TOKEN_DEFAULT_LIFETIME_DAYS: int = 90
+
+# Requests that need a login and carry a user's API token, per server instance:
+# the average rate a second and the burst.
+# Details: docs/api-reference.md (section: "API tokens").
+API_TOKEN_RATE_PER_SECOND: float = 2.0
+API_TOKEN_BURST: int = 20
+
 # Template and UI view defaults.
 WORKERS_PAGE_SIZE: int = 25
 WORKERS_MAX_ALL: int = 5000

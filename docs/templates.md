@@ -923,6 +923,11 @@ Rendered structure:
 | `form_action` | URL |
 | `registration_time_label` | string |
 | `blocked` | bool |
+| `new_api_token` | string, or `None` except in the response that created it |
+| `new_api_token_scope` | string, the scope of `new_api_token`, or `None` without one |
+| `api_tokens` | list of dict, one per scope the user holds or may create, in `API_TOKEN_SCOPES` order: `scope`; `created`, a string or `None` without a token; with a token, `expires`, `expired` (bool) and `last_used`, a string or `None` before its first use |
+| `api_token_lifetimes` | tuple of int, the lifetimes in days a new token can have |
+| `api_token_default_lifetime` | int, the lifetime selected first |
 
 Tests repository contract:
 

@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 
 import test_support
 
+from fishtest.http.boundary import api_token_rate_limit
 from fishtest.run_cache import Prio
 from fishtest.schemas import REPORT_LIMIT
 
@@ -112,6 +113,9 @@ class TestHttpApi(unittest.TestCase):
         )
 
     def setUp(self):
+        # The class shares its clients, so no test inherits another's spent
+        # requests.
+        api_token_rate_limit.clear()
         self._reset_runs()
 
     def _reset_runs(self) -> None:
