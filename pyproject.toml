@@ -8,11 +8,11 @@ requires-python = ">=3.15"
 [dependency-groups]
 dev = [
     "pre-commit>=4.7.0",
-    "ruff>=0.17.4",
-    "ty>=0.0.99",
+    "ruff>=0.17.6",
+    "ty>=1.2.0",
 ]
 docs = [
-    "zensical>=0.1.4",
+    "zensical>=0.1.5",
 ]
 
 [tool.ruff]
