@@ -380,7 +380,8 @@ curl -H "Authorization: Bearer $FISHTEST_TOKEN" \
 ### GET /api/active_runs
 
 Returns every unfinished run as a JSON object keyed by run ID, without
-`tasks`, `bad_tasks` and the SPSA parameter history.
+`tasks`, `bad_tasks` and the SPSA parameter history. The feed can lag by a
+few seconds.
 
 ### GET /api/finished_runs
 

@@ -46,6 +46,10 @@ UI_STATE_COOKIE_MAX_AGE_SECONDS: int = 60 * 60 * 24 * 400
 # Details: docs/ui-reference.md (section: "Anonymous access").
 ANONYMOUS_RUN_MAX_AGE_DAYS: int = 30
 
+# Anonymous requests for a default list page share one read for this long.
+# Details: docs/ui-reference.md (section: "Anonymous access").
+ANONYMOUS_LIST_TTL_S: int = 5
+
 # The lifetimes a user chooses from when creating an API token.
 # Details: docs/api-reference.md (section: "API tokens").
 API_TOKEN_LIFETIMES_DAYS: tuple[int, ...] = (30, 90, 365)

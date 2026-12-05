@@ -541,7 +541,7 @@ class TestApiTokenRequests(_TokenTestCase):
     def test_token_does_not_open_pages(self):
         headers = self.bearer(self.create_token())
         response = self.client.get(
-            "/tests/machines",
+            "/tests/machines?q=abc",
             headers=headers,
             follow_redirects=False,
         )
