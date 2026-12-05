@@ -255,10 +255,18 @@ def create_app() -> FastAPI:
             lambda: app.state.rundb,
             public_url=bootstrap_settings.public_url,
         )
+
+        def token_user(token: str) -> str | None:
+            # The run database opens in the lifespan, after the route is built.
+            # Every scope reads, so a token of any scope serves.
+            grant = app.state.rundb.userdb.api_token_grant(token)
+            return grant.username if grant else None
+
         mcp_route = streamable_http_route(
             mcp_server,
             bootstrap_settings.mcp_path,
             bootstrap_settings.public_url,
+            token_user=token_user,
         )
         app.router.routes.append(mcp_route)
         app.router.routes.append(

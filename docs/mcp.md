@@ -1,11 +1,10 @@
 # MCP Endpoint Reference
 
-The MCP endpoint serves fishtest's public run data, the workers playing the
-active runs and the event log as read-only tools to Model Context Protocol
-clients. It serves the data the read-only endpoints of
-[Worker API reference](api-reference.md) and the machines page serve, each
-tool with a JSON Schema contract that every call and every result is checked
-against.
+The MCP endpoint serves fishtest's run data, the workers playing the active
+runs and the event log as read-only tools to Model Context Protocol clients,
+each call made with an API token. It serves the data the read-only endpoints of
+[API reference](api-reference.md) and the machines page serve, each tool with a
+JSON Schema contract that every call and every result is checked against.
 
 ## Enabling
 
@@ -18,6 +17,54 @@ address (`localhost`, `127.0.0.1`, `[::1]`, any port) or the host of
 cd server
 FISHTEST_INSECURE_DEV=1 MCP_PATH=/mcp uv run uvicorn fishtest.app:app --port 8000
 ```
+
+## Authentication
+
+Every request to the endpoint carries an API token, one the `/user` page
+creates for script clients (see [API tokens](api-reference.md#api-tokens)), in
+an `Authorization: Bearer` header. The endpoint accepts the tokens `/api`
+accepts and no others: a token that is unknown, expired or revoked, or whose
+user is blocked or pending, counts as none. The endpoint only reads, so a token
+of any scope serves, and a client needs no more than a `read` token.
+
+| Request | Answer |
+|---------|--------|
+| No `Authorization: Bearer` header | `401`, `WWW-Authenticate: Bearer` |
+| A token the endpoint does not accept | `401`, `WWW-Authenticate: Bearer error="invalid_token"` |
+| A token in the query string | read as no token |
+| A user past the API token rate limit | `429`, `Retry-After` |
+
+A refusal carries `Cache-Control: no-store` and is not logged. The rate limit is
+the one `/api` applies, and a user's requests to both count against it. The
+server card needs no token.
+
+A client that sends a fixed header connects with the token. Keep the token in an
+environment variable and let the client read it when it connects, so no
+configuration file holds the token. In `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "fishtest": {
+      "type": "http",
+      "url": "https://SERVER_NAME/mcp",
+      "headers": {"Authorization": "Bearer ${FISHTEST_TOKEN}"}
+    }
+  }
+}
+```
+
+The same entry from the command line; the single quotes keep the shell from
+writing the token itself into the client's configuration:
+
+```bash
+claude mcp add --transport http fishtest https://SERVER_NAME/mcp \
+  --header 'Authorization: Bearer ${FISHTEST_TOKEN}'
+```
+
+The endpoint is no OAuth resource server: it publishes no protected resource
+metadata (RFC 9728), so a client that authenticates only through the MCP
+authorization flow cannot connect.
 
 ## Protocol
 
@@ -280,6 +327,8 @@ as written, and a word after a minus excludes what holds it.
 
 | Situation | Answer |
 |-----------|--------|
+| No API token, or one the endpoint does not accept | HTTP `401`, see [Authentication](#authentication) |
+| A user past the API token rate limit | HTTP `429`, `Retry-After` |
 | `Host` not served | HTTP `421` |
 | `Origin` present and not served | HTTP `403` |
 | A method other than `POST` | HTTP `405`, `Allow: POST` |

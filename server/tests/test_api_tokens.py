@@ -762,6 +762,112 @@ class TestApiTokenNetUpload(_TokenTestCase):
         self.assertIsNone(self.rundb.get_nn(other))
 
 
+class TestMcpTokenCheck(_TokenTestCase):
+    """The MCP route serves the same tokens /api accepts, and no others."""
+
+    username = "TestTokenMcpUser"
+
+    def setUp(self):
+        super().setUp()
+        from starlette.applications import Starlette
+        from starlette.responses import PlainTextResponse
+        from starlette.routing import Route
+
+        from fishtest.mcp.transport import RequireApiToken
+
+        async def served(scope, receive, send):
+            await PlainTextResponse("served")(scope, receive, send)
+
+        _FastAPI, TestClient = test_support.require_fastapi()
+        route = Route(
+            "/mcp",
+            endpoint=RequireApiToken(served, self.token_user),
+            methods=["POST"],
+        )
+        self.mcp = TestClient(Starlette(routes=[route]))
+
+    def token_user(self, token):
+        grant = self.userdb.api_token_grant(token)
+        return grant.username if grant else None
+
+    def post(self, token):
+        return self.mcp.post("/mcp", headers=self.bearer(token))
+
+    def test_a_valid_token_is_served(self):
+        token = self.create_token()
+        response = self.post(token)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.text, "served")
+
+    def test_a_token_of_any_scope_is_served(self):
+        self.set_approver(self.username, approver=True)
+        for scope in API_TOKEN_SCOPES:
+            with self.subTest(scope=scope):
+                response = self.post(self.create_token(scope=scope))
+                self.assertEqual(response.status_code, 200)
+
+    def test_refusal_names_the_page_that_creates_a_token(self):
+        response = self.post("junk")
+        self.assertEqual(response.status_code, 401)
+        self.assertIn("/user", response.text)
+
+    def test_user_past_the_limit_is_answered_429_on_both_routes(self):
+        token = self.create_token()
+        with patch(
+            "fishtest.http.boundary.api_token_rate_limit",
+            ApiTokenRateLimit(1.0, 1, clock=lambda: 0.0),
+        ):
+            self.assertEqual(self.post(token).status_code, 200)
+            refused = self.post(token)
+            response = self.client.get(
+                f"/api/get_run/{OLD_RUN_ID}",
+                headers=self.bearer(token),
+            )
+        self.assertEqual(refused.status_code, 429)
+        self.assertEqual(refused.headers["retry-after"], "1")
+        self.assertEqual(refused.headers["cache-control"], "no-store")
+        self.assertEqual(response.status_code, 429)
+
+    def test_a_token_that_ended_is_refused(self):
+        token = self.create_token()
+        self.expire_in_database(self.username)
+        self.assertEqual(self.post(token).status_code, 401)
+        token = self.create_token()
+        self.userdb.revoke_api_token(self.username)
+        response = self.post(token)
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(
+            response.headers["www-authenticate"], 'Bearer error="invalid_token"'
+        )
+
+    def test_the_token_of_a_blocked_or_pending_user_is_refused(self):
+        for field in ("blocked", "pending"):
+            with self.subTest(field=field):
+                token = self.create_token()
+                self.userdb.users.update_one(
+                    {"username": self.username}, {"$set": {field: True}}
+                )
+                try:
+                    self.assertEqual(self.post(token).status_code, 401)
+                finally:
+                    self.userdb.users.update_one(
+                        {"username": self.username}, {"$set": {field: False}}
+                    )
+
+    def test_the_token_of_a_removed_user_is_refused(self):
+        username = f"{self.username}Removed"
+        self.userdb.create_user(
+            username,
+            "test-token-password",
+            "token-mcp-removed@example.com",
+            self.tests_repo,
+        )
+        self.approve(username)
+        token = self.create_token(username)
+        self.userdb.remove_user(self.userdb.get_user(username), self.username)
+        self.assertEqual(self.post(token).status_code, 401)
+
+
 class TestApiTokenProfilePage(_TokenTestCase):
     username = "TestTokenPageUser"
 

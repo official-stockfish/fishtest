@@ -222,11 +222,12 @@ sets, and nginx routes `/mcp` to 8002 (see below). Before enabling it, run the
 stored document audit with `--mcp`. Removing the override and restarting 8002
 takes the endpoint down; every other route is unchanged.
 
-Once 8002 serves it, check it through nginx from the deployed checkout:
+Once 8002 serves it, check it through nginx from the deployed checkout, with
+an API token from the `/user` page in `FISHTEST_TOKEN`:
 
 ```bash
 cd server
-uv run python utils/mcp_smoke.py https://SERVER_NAME/mcp
+FISHTEST_TOKEN=... uv run python utils/mcp_smoke.py https://SERVER_NAME/mcp
 ```
 
 The smoke test only reads. It connects once in each protocol era, checks that
@@ -437,12 +438,14 @@ map $uri $backends {
 limit_req_zone $binary_remote_addr zone=api_token:10m rate=1r/s;
 
 # The MCP endpoint: a rate limit per client address and a log naming each
-# call's method and tool (see its location below).
+# call's method, tool and protocol version (see its location below). The log
+# writes the path without its query string: a token placed there, which the
+# endpoint ignores, is not written.
 limit_req_zone $binary_remote_addr zone=mcp:10m rate=2r/s;
 
-log_format mcp '$remote_addr [$time_local] "$request" $status $body_bytes_sent '
-               '"$http_mcp_method" "$http_mcp_name" "$http_user_agent" '
-               '$upstream_response_time';
+log_format mcp '$remote_addr [$time_local] "$request_method $uri $server_protocol" '
+               '$status $body_bytes_sent "$http_mcp_method" "$http_mcp_name" '
+               '"$http_mcp_protocol_version" "$http_user_agent" $upstream_response_time';
 
 server {
     listen      443 ssl;

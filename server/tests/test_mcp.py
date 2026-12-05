@@ -3087,6 +3087,21 @@ class TestMcpServer(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(failed, [], mode)
             self.assertEqual(len(checks), 17, mode)
 
+    def test_the_smoke_test_sends_a_token_in_clear_only_to_this_machine(self):
+        from utils.mcp_smoke import sends_in_clear
+
+        for url, in_clear in (
+            ("https://example.org/mcp", False),
+            ("http://127.0.0.1:8000/mcp", False),
+            ("http://localhost:8000/mcp", False),
+            ("http://[::1]:8000/mcp", False),
+            ("http://example.org/mcp", True),
+            ("http://10.0.0.1/mcp", True),
+            ("ftp://example.org/mcp", True),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(sends_in_clear(url), in_clear)
+
     async def test_a_proven_program_runs_on_the_server(self):
         # A proven program breaks at run time only where a result leaves its
         # contract, and blame names whose break that is. Run on this server,
