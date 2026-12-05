@@ -7,7 +7,6 @@ wiring for the UI and API layers.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from json import JSONDecodeError
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Protocol, cast
 
@@ -67,14 +66,12 @@ class ApiRequestShim:
         self,
         request: Request,
         *,
-        json_body: object | None = None,
-        json_error: bool = False,
+        raw_body: bytes = b"",
         matchdict: dict[str, str] | None = None,
     ) -> None:
         """Initialize the request shim with parsed request metadata."""
         self._request = request
-        self._json_body = json_body
-        self._json_error = json_error
+        self.raw_body = raw_body
         self.matchdict = matchdict or {}
         self.params = request.query_params
         self.headers = request.headers
@@ -99,42 +96,15 @@ class ApiRequestShim:
         except DependencyNotInitializedError:
             self.actiondb = None
 
-    @property
-    def json_body(self) -> object | None:
-        """Return the parsed JSON body, raising if the request was invalid."""
-        if self._json_error:
-            message = "request is not json encoded"
-            raise ValueError(message)
-        return self._json_body
-
-
-@dataclass(frozen=True)
-class JsonBodyResult:
-    """Result of JSON parsing with error flag."""
-
-    body: object | None
-    error: bool
-
-
-async def get_json_body(request: Request) -> JsonBodyResult:
-    """Parse JSON body, preserving legacy error behavior."""
-    try:
-        body = await request.json()
-    except JSONDecodeError, TypeError, ValueError:
-        return JsonBodyResult(body=None, error=True)
-    return JsonBodyResult(body=body, error=False)
-
 
 async def get_request_shim(
     request: Request,
     matchdict: dict[str, str] | None = None,
 ) -> ApiRequestShim:
     """Dependency that builds the API request shim."""
-    json_body = await get_json_body(request)
     return ApiRequestShim(
         request,
-        json_body=json_body.body,
-        json_error=json_body.error,
+        raw_body=await request.body(),
         matchdict=matchdict,
     )
 
@@ -317,14 +287,12 @@ def build_template_context(
 
 __all__ = [
     "ApiRequestShim",
-    "JsonBodyResult",
     "SessionCommitFlags",
     "build_template_context",
     "commit_session_flags",
     "commit_session_response",
     "csrf_or_403",
     "forget",
-    "get_json_body",
     "get_request_shim",
     "remember",
 ]
