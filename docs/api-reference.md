@@ -289,7 +289,28 @@ server can check that the worker holds that task.
 
 ## Read-only endpoints
 
-These endpoints need no authentication.
+These endpoints take no worker credentials.
+
+Some requests need a web login: the session cookie from `POST /login`. Without
+one, they return HTTP 401 with a JSON error payload before any run is read.
+
+| Endpoint | Without a login |
+|---|---|
+| `GET /api/active_runs` | Served |
+| `GET /api/finished_runs` | Served for page 1, or with a recent `timestamp` |
+| `POST /api/actions` | Served for the run-scoped filters below |
+| `GET /api/get_run/{id}` | Served for a recent run |
+| `GET /api/get_elo/{id}` | Served for a recent run |
+| `GET /api/get_task/{id}/{task_id}` | HTTP 401 |
+| `GET /api/calc_elo` | Served |
+| `GET /api/nn/{id}` | Served |
+| `GET /api/pgn/{id}` | Served |
+| `GET /api/run_pgns/{id}` | Served |
+| `GET /api/rate_limit` | Served |
+
+A run is recent when its ID was created within the last
+`ANONYMOUS_RUN_MAX_AGE_DAYS` days (`http/settings.py`). The age comes from the
+ObjectId, whether or not the run has finished.
 
 ### GET /api/active_runs
 
@@ -309,14 +330,17 @@ Returns 50 finished runs per page, keyed by run ID.
 | `ltc_only` | any non-empty value keeps only long time control runs |
 | `timestamp` | a UNIX timestamp, 10 digits with optional fraction; keeps the runs updated since then |
 
+Without a login, a page after the first needs a `timestamp` within the last
+`ANONYMOUS_RUN_MAX_AGE_DAYS` days.
+
 ### POST /api/actions
 
 Returns up to 200 event-log entries matching the JSON query body, newest
 first. The body is a MongoDB filter, validated against `action_query_schema`
-before the database is handed it. A body over the size limit is a `413`. A
-body that is not JSON, or a filter outside the table below, is a `400` with a
-fixed error that does not name the part that failed. The response allows any
-origin.
+before the database is handed it. A body over the size limit is a `413`.
+With a login, a body that is not JSON, or a filter outside the table below, is
+a `400` with a fixed error that does not name the part that failed. The
+response allows any origin.
 
 What a filter may say:
 
@@ -332,6 +356,16 @@ Anything else is refused, which is the point of listing rather than excluding:
 `$where`, `$expr`, `$function` and `$accumulator` each run a caller's code on
 the database server, and `$regex` backtracks. An empty body `{}` matches every
 action, so it returns the 200 most recent.
+
+Without a login the body must select runs, and may contain only these keys.
+Any other body returns HTTP 401. The actions of an old run are left out of the
+answer.
+
+| Key | Value |
+|---|---|
+| `run_id` (required) | A run ID, or `{"$in": [run IDs]}` with at most `ANONYMOUS_ACTIONS_RUN_IDS_MAX` IDs (`schemas.py`) |
+| `action` | `finished_run`, `stop_run`, `delete_run`, or `new_run`, or `{"$in": [those names]}` |
+| `time` | `{"$gte": number}`, an integer MongoDB stores or a finite float |
 
 ### GET /api/get_run/{id}
 
@@ -389,6 +423,8 @@ Request bodies are validated against the valgebra schemas in `schemas.py`:
 
 - `action_query_schema`: the MongoDB filter `POST /api/actions` takes, which
   states what a filter may ask rather than what a document is.
+- `anonymous_actions_query_schema`: the `POST /api/actions` body of a request
+  without a login, a subset of `action_query_schema`.
 - `api_access_schema`: the credentials, `password` and
   `worker_info.username`; other keys are allowed.
 - `api_schema`: the whole body of every worker endpoint except
@@ -422,3 +458,6 @@ float it is, as `1e19` is.
 6. Add a contract test in `tests/test_api.py`.
 7. If the endpoint requires worker authentication, add its path to
    `WORKER_API_PATHS` in `api.py`.
+8. If a scraper can make a read endpoint costly, call `UserApi.require_login()`
+   or `require_login_for_old_run()` before reading any run, and add the endpoint
+   to the table under "Read-only endpoints".

@@ -589,6 +589,32 @@ class TestDocuments(unittest.TestCase):
         self.assertIs(stored["run"], True)
         bson.encode(stored)
 
+    def test_an_anonymous_filter_is_one_notifications_js_sends(self):
+        # Every anonymous filter is one a login may ask, so the endpoint parses
+        # a body once and checks the narrower set on the result.
+        anonymous = s.anonymous_actions_query_schema
+        self.assertEqual(anonymous.relation_to(s.action_query_schema), "subset")
+        self.assertEqual(s.action_query_schema.relation_to(anonymous), "not_subset")
+        finished = ["finished_run", "stop_run", "delete_run"]
+        widest = [RUN_ID] * s.ANONYMOUS_ACTIONS_RUN_IDS_MAX
+        for query in (
+            {"action": {"$in": finished}, "run_id": RUN_ID, "time": {"$gte": 1.5}},
+            {"action": {"$in": finished}, "run_id": {"$in": widest}},
+            {"action": "new_run", "run_id": RUN_ID},
+        ):
+            self.assertTrue(anonymous.is_valid(query), repr(query))
+        for query in (
+            {},
+            {"action": "new_run"},
+            {"run_id": {"$in": [*widest, RUN_ID]}},
+            {"run_id": RUN_ID, "action": "failed_task"},
+            {"run_id": RUN_ID, "time": {"$gte": 2**63}},
+            {"run_id": RUN_ID, "time": {"$gte": True}},
+            {"run_id": RUN_ID, "time": {"$lt": 1.5}},
+            {"run_id": RUN_ID, "username": "user00"},
+        ):
+            self.assertFalse(anonymous.is_valid(query), repr(query))
+
     def test_action_query_names_the_key_it_refused(self):
         with self.assertRaises(ValidationError) as caught:
             s.action_query_schema.validate({"$where": "x"}, fail_fast=True)

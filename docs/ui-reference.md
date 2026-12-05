@@ -29,8 +29,9 @@ Config keys:
 | `require_csrf` | bool | Enforce CSRF validation on POST |
 | `require_primary` | bool | Reject POST on non-primary instance (503) |
 | `request_method` | string or tuple | Allowed HTTP methods (default: GET) |
-| `http_cache` | int | `Cache-Control: max-age=` seconds |
+| `http_cache` | int | `Cache-Control: private, max-age=` seconds |
 | `direct` | bool | Bypass `_dispatch_view` (for pure redirects) |
+| `login_required` | callable | Predicate over an anonymous request; when it holds, `_dispatch_view` answers without calling the handler (see "Anonymous access") |
 
 At module load time, `_register_view_routes()` iterates over `_VIEW_ROUTES`,
 wraps each handler with `_dispatch_view()` (unless `direct=True`), and
@@ -50,7 +51,7 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 | `/login` | GET, POST | `login` | `login.html.j2` | CSRF |
 | `/logout` | POST | `logout` | -- | CSRF |
 | `/signup` | GET, POST | `signup` | `signup.html.j2` | CSRF |
-| `/tests` | GET | `tests` | `tests.html.j2` | Main dashboard; page 1 live run tables poll the same route via `?live=run_tables` |
+| `/tests` | GET | `tests` | `tests.html.j2` | Main dashboard; for a logged-in user, page 1 live run tables poll the same route via `?live=run_tables` |
 | `/tests/run` | GET, POST | `tests_run` | `tests_run.html.j2` | CSRF, primary |
 | `/tests/modify` | POST | `tests_modify` | -- | CSRF, primary |
 | `/tests/stop` | POST | `tests_stop` | -- | CSRF, primary |
@@ -62,17 +63,17 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 | `/tests/live_elo/{id}` | GET | `tests_live_elo` | `tests_live_elo.html.j2` | Live Elo page + dual-scale gauge |
 | `/tests/stats/{id}` | GET | `tests_stats` | `tests_stats.html.j2` | HX: `tests_stats_content_fragment.html.j2`; active runs poll with the dedicated stats-page interval and visibility-aware refresh |
 | `/tests/tasks/{id}` | GET | `tests_tasks` | `tasks_content_fragment.html.j2` | Fragment-only; updates the scrolling task table body and refreshes fixed controls/pagination OOB, with server-side sorting for every visible task column, one combined worker/info search filter, and 25-row pagination |
-| `/tests/machines` | GET | `tests_machines` | `machines_fragment.html.j2` | Fragment-only, 10s cache |
+| `/tests/machines` | GET | `tests_machines` | `machines_fragment.html.j2` | Fragment-only, login-only, 10s private cache |
 | `/tests/live_elo_update/{id}` | GET | `live_elo_update` | `live_elo_fragment.html.j2` | Fragment-only (OOB) |
 | `/tests/finished` | GET | `tests_finished` | `tests_finished.html.j2` | HX: `tests_finished_results_fragment` |
-| `/tests/user/{username}` | GET | `tests_user` | `tests_user.html.j2` | HX: `tests_user_content_fragment`; page 1 live run tables poll the same route via `?live=run_tables` |
+| `/tests/user/{username}` | GET | `tests_user` | `tests_user.html.j2` | HX: `tests_user_content_fragment`; for a logged-in user, page 1 live run tables poll the same route via `?live=run_tables` |
 | `/actions` | GET | `actions` | `actions.html.j2` | Full page plus htmx content fragment; full-page responses render route-specific Open Graph metadata that preserves the current query string in `og:url` and summarizes the first visible action row |
 | `/contributors` | GET | `contributors` | `contributors.html.j2` | HX: `contributors_content_fragment`; paginated (100/page) |
 | `/contributors/monthly` | GET | `contributors_monthly` | `contributors.html.j2` | HX: `contributors_content_fragment`; paginated (100/page) |
 | `/user/{username}` | GET, POST | `user` | `user.html.j2` | CSRF |
 | `/user` | GET, POST | `user` | `user.html.j2` | CSRF |
 | `/user_management` | GET | `user_management` | `user_management.html.j2` | HX: `user_management_content_fragment` |
-| `/user_management/pending_count` | GET | `user_management_pending_count` | `pending_users_nav_fragment.html.j2` | Sidebar status fragment; the stable wrapper and poll triggers live in `base.html.j2`, and this route returns only the `Users` anchor HTML |
+| `/user_management/pending_count` | GET | `user_management_pending_count` | `pending_users_nav_fragment.html.j2` | Sidebar status fragment; the stable wrapper and, for a logged-in user, the poll triggers live in `base.html.j2`. This route returns only the `Users` anchor HTML, and `204` for an anonymous request |
 | `/workers/{worker_name}` | GET, POST | `workers` | `workers.html.j2` | CSRF; HX: `workers_content_fragment` |
 | `/upload` | GET, POST | `upload` | `nn_upload.html.j2` | CSRF |
 | `/nns` | GET | `nns` | `nns.html.j2` | HX: `nns_content_fragment` |
@@ -85,8 +86,8 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 The sidebar contains two visibility-aware status links:
 
 - `Users` is rendered inside the stable `#pending-users-nav` wrapper in
-   `base.html.j2`. Full pages include the current count server-side, and that
-   same wrapper mounts the visibility-aware htmx poll to
+   `base.html.j2`. For a logged-in user, full pages include the current count
+   server-side, and that same wrapper mounts the visibility-aware htmx poll to
    `/user_management/pending_count`; the fragment route itself returns only the
    anchor HTML.
 - `GitHub Rate Limits` uses separate cadences: `POLL_RATE_LIMITS_GITHUB_S` for
@@ -103,6 +104,8 @@ Route notes:
   history restore, a full-document swap, or a top-level navigation; otherwise
   renders the full-page template.
 - **OOB**: fragment contains `hx-swap-oob` attributes for multi-element updates.
+- Several routes need a login for some or all requests. See
+  "Anonymous access".
 
 ## Tests Repository URL Contract
 
@@ -158,6 +161,9 @@ Page-head metadata contract:
    page-head metadata.
 - Shared links and social preview clients must fetch the full page URL, not the
    fragment URL.
+- A social preview client is an anonymous client: the link to an old run sends
+   it to the login page, which carries the default metadata. See
+   "Anonymous access".
 
 For SPSA runs, the detail fragment updates the existing
 `#spsa-data-<run_id>` node in place. The page-owned `spsa.js` controller keeps
@@ -316,24 +322,27 @@ following steps in order:
    path params, and DB handles into a single object passed to the handler.
 5. **Primary-instance guard** -- if `require_primary` is set and the instance
    is not primary, returns a 503 HTML response.
-6. **Handler execution** -- `await run_in_threadpool(fn, shim)` runs the
+6. **Login gate** -- if the route's `login_required` predicate holds for an
+   anonymous request, answers it without calling the handler (see "Anonymous
+   access").
+7. **Handler execution** -- `await run_in_threadpool(fn, shim)` runs the
    sync handler body in the threadpool.
-7. **Response passthrough** -- if the handler returns a `Response` (a
+8. **Response passthrough** -- if the handler returns a `Response` (a
    redirect, an htmx fragment, an `HTMLResponse`), it is returned as is,
    with the session commit, the HTTP cache headers, and on GET the `Vary`
    tokens and a default `Cache-Control: no-cache, private`.
-8. **Template rendering** -- a `response_status` of 204 returns an empty 204;
+9. **Template rendering** -- a `response_status` of 204 returns an empty 204;
    otherwise, if `renderer` is set, `render_template_to_response()` renders the
    Jinja2 template with the handler's dict, and a route without a renderer
    returns an empty 204.
-9. **Session commit** -- `commit_session_response()` applies remember/forget
-   flags to the cookie.
-10. **HTTP cache headers** -- `apply_http_cache()` sets `Cache-Control` if
+10. **Session commit** -- `commit_session_response()` applies remember/forget
+    flags to the cookie.
+11. **HTTP cache headers** -- `apply_http_cache()` sets `Cache-Control` if
     configured.
-11. **Vary header** -- one token per header the fragment decision reads is
+12. **Vary header** -- one token per header the fragment decision reads is
     appended to every GET response (see htmx fragment dispatch above), with a
     default `Cache-Control: no-cache, private`.
-12. **Response headers** -- custom headers from the handler are propagated.
+13. **Response headers** -- custom headers from the handler are propagated.
 
 ## Session handling
 
@@ -469,6 +478,51 @@ while letting low-risk UI preferences remain simple, readable browser state.
 - Validation uses `secrets.compare_digest()` for timing-safe comparison.
 - Failure raises HTTP 403.
 
+## Anonymous access
+
+The app serves anonymous clients the current state of the project and sends
+history and detail to the login page. The rule is a `login_required` predicate
+on the route in `_VIEW_ROUTES`. `_dispatch_view()` evaluates it before the
+handler runs, from the URL alone, so a refused request reads no run.
+
+| Route | Anonymous client |
+|-------|------------------|
+| `/tests`, `/tests/finished`, `/tests/user/{username}`, `/actions`, `/nns`, `/contributors`, `/contributors/monthly` | Served with no query string, with `page=1`, or with `live=run_tables`; any other query string needs a login |
+| `/tests/view/{id}` | Served for a recent run; an old run or a `show_task` link needs a login |
+| `/tests/view/{id}/detail`, `/tests/live_elo/{id}`, `/tests/live_elo_update/{id}` | Served for a recent run; an old run needs a login |
+| `/tests/tasks/{id}`, `/tests/stats/{id}`, `/tests/machines` | Needs a login |
+
+A run is old when its ID was created more than `ANONYMOUS_RUN_MAX_AGE_DAYS`
+days ago. The age comes from the ObjectId, whether or not the run has finished.
+
+A request that needs a login is answered with `Cache-Control: no-store` and a
+`Please login` flash message:
+
+- A page load gets a `302` to `/login?next=<requested URL>`.
+- An htmx request gets a `204` with `HX-Redirect`, because `fetch()` would follow
+  a redirect and swap the login page into the target. For a fragment, `next` is
+  the page on screen, taken from `HX-Current-URL`. For a full-page swap or a
+  history restore, it is the requested URL.
+
+Anonymous pages render neither the login-only panels nor their pollers:
+
+- `/tests` shows the worker count without the workers panel, and does not read
+  the workers state cookies.
+- `/tests/view/{id}` shows the task totals and a login link, builds no task rows,
+  and omits the document size.
+- `/tests`, `/tests/user/{username}`, and every sidebar omit the run-tables and
+  `Users` pollers, and the sidebar omits the pending-user count.
+
+A tab that outlives its session keeps polling. The run-tables and `Users` polls
+get a `204`, so the tab stops updating. Every other poller meets the login gate
+when its route needs a login: `/tests/machines`, `/tests/tasks/{id}`, and
+`/tests/stats/{id}` always, and the detail and live Elo polls on an old run. The
+tab then navigates to the login page.
+
+A social preview client is an anonymous client: an old run and an `/actions` URL
+with a query string answer `302` to `/login`, and the preview shows the login
+page metadata.
+
 ## Authentication
 
 ### Login flow
@@ -484,8 +538,8 @@ while letting low-risk UI preferences remain simple, readable browser state.
    the current browser session.
 7. `POST /login` also refreshes `login_remember_me` so the user's explicit
    checkbox choice survives later browser starts.
-8. Redirect to the `next` parameter, else the `came_from` parameter, else the
-   current URL (`/` when that is the login page itself).
+8. Redirect to the `next` path, else the `came_from` path, when it stays on
+   this site; otherwise to `/`.
 
 ### Logout flow
 
@@ -514,7 +568,8 @@ while letting low-risk UI preferences remain simple, readable browser state.
 
 - The sidebar `Users` link shows `Users (N)` when `N` users are pending
    approval.
-- With JavaScript enabled, that link refreshes its pending-user count
+- For a logged-in user with JavaScript enabled, that link refreshes its
+   pending-user count
    periodically while the tab is visible and refreshes again when the tab
    becomes visible via `visibilitychange`.
 - The sidebar `GitHub Rate Limits` link keeps its text fixed and reflects the
@@ -549,10 +604,13 @@ while letting low-risk UI preferences remain simple, readable browser state.
    (for example `test_views_actions.py`), and the route's methods in
    `test_views_routes.py`.
 
+5. If anonymous clients must not reach all of the route, add a `login_required`
+   predicate and list the route under "Anonymous access".
+
 ## Homepage workers (`/tests/machines`) query parameters
 
-The homepage workers fragment (`/tests/machines`) supports URL-driven state for
-server sorting, paging, and lightweight filtering.
+The homepage workers fragment (`/tests/machines`) needs a login and supports
+URL-driven state for server sorting, paging, and lightweight filtering.
 
 | Parameter | Values | Default |
 |-----|-----|-----|
@@ -567,8 +625,7 @@ Behavior notes:
 - Sorting is server-authoritative and stable with username asc tie-breaks.
 - Pagination is enabled with page size `500`; links are omitted for one-page
    result sets.
-- `my_workers` only applies for authenticated users; anonymous requests ignore
-   this filter.
+- `my_workers` selects the workers of the logged-in user.
 - `q` performs case-insensitive substring matching across all displayed table
    columns (machine, cores, UUID, MNps, RAM, system, arch, compiler, python,
    worker, running-on, and last-active text).
@@ -740,6 +797,8 @@ URL-driven state for server sorting, search, paging, full view, and rank jump.
 
 Behavior notes:
 
+- Search, sorting, `view`, `findme`, and later pages need a login. See "Anonymous
+   access".
 - Sorting is server-authoritative and stable with username asc tie-breaks.
 - Rank is global for the filtered+sorted dataset (not page-local loop index).
 - `findme=1` redirects authenticated users to the page containing their row and
@@ -775,6 +834,8 @@ search and paging.
 
 Behavior notes:
 
+- Filters, sorting, `view`, and later pages need a login. See "Anonymous access".
+   A `master_only` cookie still applies to an anonymous first page.
 - The page renders four summary cards above the table for the current filtered
    result set: Nets, Master nets, Contributors, and Downloads.
 - The explanatory CC0 and default-net copy is rendered under the summary cards
@@ -812,7 +873,7 @@ and sort state on the canonical `/actions` route.
 | `text` | Mongo text-search query | empty |
 | `run_id` | run id | empty |
 | `page` | integer `>= 1` | `1` |
-| `max_count` | positive integer, capped by auth state | route policy |
+| `max_count` | positive integer; an explicit value needs a login | route policy |
 | `sort` | `time`, `event`, `source`, `target`, `comment` | `time` |
 | `order` | `asc`, `desc` | `desc` for `time`, otherwise column default |
 | `before` | action timestamp cursor for time-link deep links | absent |
@@ -822,6 +883,7 @@ Behavior notes:
 - Sorting is server-authoritative. The default `time desc` path stays on the
    indexed fast query; explicit alternate sorts materialize and sort the
    capped working set server-side.
+- Filters, sorting, and later pages need a login. See "Anonymous access".
 - Anonymous requests are capped at `5000` actions. Authenticated requests
    without an explicit `max_count` default to `50000`; explicit `max_count`
    values are preserved in the URL and hidden form state.
@@ -855,6 +917,8 @@ Behavior notes:
    `/tests/view/{id}`, the preview keeps the current query string in `og:url`
    because the filters, time cursor, and explicit `max_count` define the shared
    log slice; the title and description summarize the first visible action row.
+   A social preview client is an anonymous client, so it gets this metadata for
+   the page without a query string only.
 
 ## Finished Tests (`/tests/finished`) query parameters
 
@@ -871,7 +935,7 @@ pagination, and htmx fragment refresh on the canonical `/tests/finished` route.
 | `user` | case-insensitive username substring | empty |
 | `text` | text search on the run info; `info_regex` is read as an alias | empty |
 | `mode` | `search` for the search form, which ignores the three filters above | absent |
-| `max_count` | positive integer, capped by auth state | route policy |
+| `max_count` | positive integer, search mode only | authenticated finished-run default |
 | `page` | integer `>= 1` | `1` |
 
 Behavior notes:
@@ -904,9 +968,9 @@ Behavior notes:
 - `/actions` and `/tests/finished` share the same `max_count` query parameter
    for result caps. `/tests/user/{username}` applies no cap: it carries no
    filter, so a `max_count` there is stripped by redirect.
-- Anonymous search requests use the anonymous finished-run search cap.
-   Authenticated search requests use the authenticated finished-run default.
-   Explicit `max_count` values are preserved in the URL and hidden form state.
+- Filter tabs, search, and later pages need a login. See "Anonymous access".
+   Search requests use the authenticated finished-run default, and explicit
+   `max_count` values are preserved in the URL and hidden form state.
 - Navigation mode (no filters active) is uncapped — `max_count` is not used.
 - Stale `max_count` values in navigation-mode URLs are stripped via redirect.
 - The summary line reports both the visible row count on the current page and

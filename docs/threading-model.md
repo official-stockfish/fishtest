@@ -108,7 +108,7 @@ Async generators that yield chunks, with each chunk read in the threadpool.
 
 | Component | Domain | Notes |
 |-----------|--------|-------|
-| `_dispatch_view()` | `[LOOP]` | Form parsing, CSRF check, then `run_in_threadpool` |
+| `_dispatch_view()` | `[LOOP]` | Form parsing, CSRF check, login gate, then `run_in_threadpool` |
 | All UI view handler bodies (every route except direct `home`) | `[THREAD]` | Via `_dispatch_view` |
 | Template rendering | `[THREAD]` | Pages: `_dispatch_view` renders the route's `renderer` in its own `run_in_threadpool` call after the handler returns; fragments: `_render_hx_fragment` renders inside the handler body |
 
