@@ -1,26 +1,32 @@
 """How the MCP server is served over HTTP: its route and its server card.
 
 `streamable_http_route` serves a server from `fishtest.mcp.server` at
-`MCP_PATH` over Streamable HTTP, answering only the hosts and origins
-`transport_security` names, and `server_card_route` serves the card a client
-discovers the endpoint by. `app.py` mounts both.
+`MCP_PATH` over Streamable HTTP to a caller with an API token, answering only
+the hosts and origins `transport_security` names, and `server_card_route`
+serves the card a client discovers the endpoint by. `app.py` mounts both.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
 from mcp.server.lowlevel import Server
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types.version import SUPPORTED_PROTOCOL_VERSIONS
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from fishtest.api import ACTIONS_BODY_MAX
+from fishtest.http import boundary
+from fishtest.http.boundary import bearer_token
 from fishtest.mcp.contracts import TOOLS_DIGEST
 
 # One line on what the server does: the description of the server card.
@@ -55,19 +61,78 @@ def transport_security(public_url: str | None) -> TransportSecuritySettings:
     )
 
 
+class RequireApiToken:
+    """Serve `app` to a request whose bearer token names an active user.
+
+    `token_user` maps a token to its user, or to None for a token that is
+    unknown, expired or revoked, or whose user is blocked or pending; it reads
+    the database, so it runs in the threadpool. Any other request is answered
+    401 with a `WWW-Authenticate: Bearer` challenge, `error="invalid_token"`
+    when a bearer token was refused (RFC 6750, section 3), and `Cache-Control:
+    no-store`, before `app` reads its body. A user past the API token rate limit
+    /api applies is answered 429 with `Retry-After`. A refusal is not logged:
+    refusals arrive at crawler rate.
+    """
+
+    def __init__(self, app: ASGIApp, token_user: Callable[[str], str | None]) -> None:
+        self.app = app
+        self.token_user = token_user
+
+    def _admit(self, token: str) -> tuple[str | None, float]:
+        username = self.token_user(token)
+        if username is None:
+            return None, 0.0
+        # The limit /api spends, so a user's requests count once on both.
+        return username, boundary.api_token_rate_limit.wait(username)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        token = bearer_token(Request(scope).headers)
+        username, retry_after = (
+            (None, 0.0)
+            if token is None
+            else await run_in_threadpool(self._admit, token)
+        )
+        if username is None:
+            challenge = "Bearer" if token is None else 'Bearer error="invalid_token"'
+            response = Response(
+                "An API token is required: create one on the /user page",
+                status_code=401,
+                headers={"WWW-Authenticate": challenge, "Cache-Control": "no-store"},
+            )
+        elif retry_after:
+            response = Response(
+                "Too many requests with this API token",
+                status_code=429,
+                headers={
+                    "Retry-After": str(math.ceil(retry_after)),
+                    "Cache-Control": "no-store",
+                },
+            )
+        else:
+            await self.app(scope, receive, send)
+            return
+        await response(scope, receive, send)
+
+
 def streamable_http_route(
-    server: Server[Any], path: str, public_url: str | None
+    server: Server[Any],
+    path: str,
+    public_url: str | None,
+    *,
+    token_user: Callable[[str], str | None],
 ) -> Route:
     """Return the route that serves `server` at `path` over Streamable HTTP.
 
     Stateless and answering in JSON, so any instance behind the proxy answers
-    any request and no session lives in one process. Each request's `Host` and
-    `Origin` are checked against `transport_security(public_url)`, and a body
-    is held to the size `/api/actions` reads, the largest any tool needs; a
-    larger one is answered 413. The route takes POST alone: a stateless server
-    sends nothing a client did not ask for, so it opens no event stream for a
-    GET and ends no session for a DELETE, and either is answered 405. The
-    app's lifespan runs `server.session_manager`.
+    any request and no session lives in one process. A request needs an API
+    token, which `RequireApiToken` checks with `token_user` first. Each
+    request's `Host` and `Origin` are then checked against
+    `transport_security(public_url)`, and a body is held to the size
+    `/api/actions` reads, the largest any tool needs; a larger one is answered
+    413. The route takes POST alone: a stateless server sends nothing a client
+    did not ask for, so it opens no event stream for a GET and ends no session
+    for a DELETE, and either is answered 405. The app's lifespan runs
+    `server.session_manager`.
     """
     app = server.streamable_http_app(
         streamable_http_path=path,
@@ -80,7 +145,11 @@ def streamable_http_route(
     if not isinstance(route, Route):
         msg = f"the SDK serves {path} through {type(route).__name__}, not a Route"
         raise TypeError(msg)
-    return Route(path, endpoint=route.endpoint, methods=["POST"])
+    return Route(
+        path,
+        endpoint=RequireApiToken(route.endpoint, token_user),
+        methods=["POST"],
+    )
 
 
 # The server card's schema and media type, and the headers it is served with:

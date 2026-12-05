@@ -287,5 +287,10 @@ serves. The SDK writes the response on the event loop, the result's
 structured content beside its JSON text: about 30 ms for the largest result a
 contract admits, 200 events each holding a 5120-character message, 13 MB.
 
+Before the cap, the endpoint checks the request's API token in the threadpool:
+one read of `api_tokens` and one uncached read of the user, in a token of its
+own, as `/api` checks one. A refused request reaches neither the SDK nor the
+cap.
+
 The cap is per instance, not per client. Per-client limits belong to the
 reverse proxy, which sees the client address first.

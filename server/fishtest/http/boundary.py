@@ -140,10 +140,10 @@ class ApiRequestShim:
         limit gets None, and `token_retry_after` the seconds until a request is
         free.
         """
-        scheme, _, token = self.headers.get("authorization", "").partition(" ")
-        if scheme.lower() != "bearer" or self.userdb is None:
+        token = bearer_token(self.headers)
+        if token is None or self.userdb is None:
             return None
-        grant = self.userdb.api_token_grant(token.strip())
+        grant = self.userdb.api_token_grant(token)
         if grant is None:
             return None
         self.token_scope = grant.scope
@@ -204,6 +204,16 @@ class ApiTokenRateLimit:
 
 
 api_token_rate_limit = ApiTokenRateLimit(API_TOKEN_RATE_PER_SECOND, API_TOKEN_BURST)
+
+
+def bearer_token(headers: Mapping[str, str]) -> str | None:
+    """Return the token an `Authorization: Bearer` header carries, or None.
+
+    The scheme is case-insensitive (RFC 9110, section 11.1). A token in the
+    query string is not read.
+    """
+    scheme, _, token = headers.get("authorization", "").partition(" ")
+    return token.strip() if scheme.lower() == "bearer" else None
 
 
 async def read_body(request: Request, limit: int) -> bytes:

@@ -98,7 +98,7 @@ mcp/
 |-- refusals.py              -- Wording of a refused call, log line of a refused result
 |-- server.py                -- MCP server: contract checks, call cap, call path
 |-- tools.py                 -- One function per tool over RunDb; result strings cleared
-`-- transport.py             -- Streamable HTTP route, Host and Origin checks, server card
+`-- transport.py             -- Streamable HTTP route, API token, Host and Origin checks, server card
 ```
 
 `app.py` imports `mcp/server.py` and `mcp/transport.py` only when `MCP_PATH`

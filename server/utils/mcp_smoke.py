@@ -8,17 +8,24 @@ from the instance's own runs, that a call outside a contract is a tool error,
 and that a tool the server does not list is a JSON-RPC error. It prints one
 line per check and exits 1 when one fails; a check that has no run to read is
 skipped. Its calls keep to the two requests a second nginx admits to the
-endpoint, so a run takes some 20 seconds.
+endpoint, so a run takes some 20 seconds. The endpoint serves a caller with an
+API token, which the smoke test reads from FISHTEST_TOKEN and sends over https
+only, or over http to this machine.
 
     cd server
-    uv run python utils/mcp_smoke.py https://SERVER_NAME/mcp
+    FISHTEST_TOKEN=... uv run python utils/mcp_smoke.py https://SERVER_NAME/mcp
 """
 
 import argparse
 import asyncio
+import ipaddress
+import os
 import sys
+from urllib.parse import urlsplit
 
+import httpx2
 from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS, TextContent
 
@@ -145,21 +152,43 @@ async def smoke(target, mode, *, pace=0.0):
     return checks
 
 
-async def run(url):
+async def run(url, token):
     passed = True
     for mode in ERAS:
-        for name, outcome, detail in await smoke(url, mode, pace=PACE):
+        # The SDK takes a header through a client of its own HTTP library.
+        headers = {"Authorization": f"Bearer {token}"}
+        async with httpx2.AsyncClient(headers=headers, timeout=30) as http:
+            target = streamable_http_client(url, http_client=http)
+            checks = await smoke(target, mode, pace=PACE)
+        for name, outcome, detail in checks:
             label = {True: "ok", False: "FAIL", None: "skip"}[outcome]
             print(f"{mode:<10}  {label:<4}  {name}: {detail}")
             passed &= outcome is not False
     return passed
 
 
+def sends_in_clear(url):
+    """Report whether a token sent to `url` would cross a network unencrypted."""
+    parts = urlsplit(url)
+    if parts.scheme == "https":
+        return False
+    host = parts.hostname or ""
+    try:
+        return not ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host != "localhost"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("url", help="the MCP endpoint, such as https://host/mcp")
     args = parser.parse_args()
-    sys.exit(0 if asyncio.run(run(args.url)) else 1)
+    token = os.environ.get("FISHTEST_TOKEN", "")
+    if not token:
+        parser.error("set FISHTEST_TOKEN to an API token from the /user page")
+    if sends_in_clear(args.url):
+        parser.error("use an https URL: over http the token crosses in clear")
+    sys.exit(0 if asyncio.run(run(args.url, token)) else 1)
 
 
 if __name__ == "__main__":

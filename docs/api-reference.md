@@ -347,7 +347,7 @@ curl -H "Authorization: Bearer $FISHTEST_TOKEN" \
 
   | Scope | Allows |
   |---|---|
-  | `read` | the requests in this section that need a login |
+  | `read` | the requests in this section that need a login, and the [MCP endpoint](mcp.md#authentication) |
   | `write` | the requests that change data, such as [`POST /api/upload_net/{name}`](#post-apiupload_netname) |
   | `admin` | the requests that need an approver |
 
@@ -382,7 +382,8 @@ curl -H "Authorization: Bearer $FISHTEST_TOKEN" \
 - Whoever holds a token can end it without a login, with
   [`POST /api/revoke_token`](#post-apirevoke_token). A token found in a public
   place, such as a published script, is ended this way.
-- Only the endpoints in this section accept a token. Web pages and worker
+- Only the endpoints in this section and the
+  [MCP endpoint](mcp.md#authentication) accept a token. Web pages and worker
   endpoints do not.
 - A token in a query string is ignored.
 - An unknown, expired, or revoked token, or the token of a blocked or pending

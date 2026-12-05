@@ -10,6 +10,8 @@ from unittest import mock
 
 import test_support
 
+from fishtest.userdb import ApiTokenGrant
+
 
 class _RunCacheStub:
     def flush_all(self):
@@ -219,7 +221,20 @@ class TestHttpApp(unittest.TestCase):
         self.assertEqual(started_with, set())
 
 
+# The one API token `_McpUserDbStub` accepts.
+MCP_TOKEN = "fst_" + "t" * 49
+
+
+class _McpUserDbStub:
+    def api_token_grant(self, token):
+        return ApiTokenGrant("user00", "read") if token == MCP_TOKEN else None
+
+
 class _McpRunDbStub(_RunDbStub):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.userdb = _McpUserDbStub()
+
     def get_run(self, run_id):
         from test_schemas import RUN, RUN_ID
 
@@ -245,7 +260,11 @@ class TestMcpEndpoint(unittest.TestCase):
         headers=None,
         public_url=None,
     ):
-        headers = {"Accept": "application/json, text/event-stream", **(headers or {})}
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {MCP_TOKEN}",
+            **(headers or {}),
+        }
         if era == "2026-07-28":
             # What an SDK client sends on its own: the version, the method and
             # the tool's name as headers, and the version again in `_meta`.
@@ -411,6 +430,45 @@ class TestMcpEndpoint(unittest.TestCase):
         response = self._post("/mcp", "tools/list", {}, host="tests.example.org")
         self.assertEqual(response.status_code, 421)
 
+    def test_a_call_without_a_valid_token_is_refused(self):
+        refused = 'Bearer error="invalid_token"'
+        for authorization, challenge in (
+            ("", "Bearer"),
+            ("Basic dXNlcjAwOnB3", "Bearer"),
+            ("Bearer", refused),
+            ("Bearer fst_unknown", refused),
+            (f"Token {MCP_TOKEN}", "Bearer"),
+        ):
+            with self.subTest(authorization=authorization):
+                response = self._post(
+                    "/mcp", "tools/list", {}, headers={"Authorization": authorization}
+                )
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(response.headers["www-authenticate"], challenge)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertNotIn("result", response.text)
+
+    def test_the_scheme_is_case_insensitive(self):
+        response = self._post(
+            "/mcp", "tools/list", {}, headers={"Authorization": f"bearer {MCP_TOKEN}"}
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_a_token_in_the_query_string_is_ignored(self):
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+        response = self._request(
+            "/mcp",
+            "POST",
+            url=f"/mcp?access_token={MCP_TOKEN}",
+            json=body,
+            headers={"Accept": "application/json, text/event-stream"},
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_the_server_card_needs_no_token(self):
+        response = self._request("/mcp", "GET", url="/mcp/server-card")
+        self.assertEqual(response.status_code, 200)
+
     def test_the_endpoint_takes_post_alone(self):
         # Without the 2026-07-28 header, a GET asks for the event stream of
         # protocol 2025-11-25; a stateless server holds none open.
@@ -443,6 +501,7 @@ class TestMcpEndpoint(unittest.TestCase):
             headers = {
                 "Accept": "application/json, text/event-stream",
                 "Content-Type": "application/json",
+                "Authorization": f"Bearer {MCP_TOKEN}",
             }
             if era == "2026-07-28":
                 headers |= {
@@ -504,6 +563,7 @@ class TestMcpEndpoint(unittest.TestCase):
         headers = {
             "Accept": "application/json, text/event-stream",
             "Content-Type": "application/json",
+            "Authorization": f"Bearer {MCP_TOKEN}",
             "MCP-Protocol-Version": "2026-07-28",
             "Mcp-Method": "tools/call",
             "Mcp-Name": "search_actions",
