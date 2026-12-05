@@ -352,7 +352,7 @@ class TestTestsHomepage(UiUserTestCase):
         self.assertLess(
             homepage.text.index('id="active-run-filter-style"'),
             homepage.text.index(
-                'src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"'
+                'src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"'
             ),
         )
         self.assertIn(
@@ -637,7 +637,7 @@ class TestTestsHomepage(UiUserTestCase):
         self.assertLess(
             homepage.text.index('id="active-run-filter-style"'),
             homepage.text.index(
-                'src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"'
+                'src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"'
             ),
         )
         self.assertIn(
