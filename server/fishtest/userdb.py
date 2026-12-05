@@ -11,6 +11,7 @@ from valgebra import ValidationError
 
 import fishtest.github_api as gh
 from fishtest.constants import API_TOKEN_SCOPES
+from fishtest.http.cookie_session import session_matches_password
 from fishtest.lru_cache import lru_cache
 from fishtest.schemas import api_token_schema, user_schema
 
@@ -214,11 +215,11 @@ class UserDb:
         }
 
     def _login_state(self, username):
-        # The database and not the per-process user cache, so a block reaches
-        # every instance at once. Anonymous requests never get here.
+        # The database and not the per-process user cache, so a block or a password
+        # change reaches every instance at once. Anonymous requests never get here.
         return self.users.find_one(
             {"username": username},
-            {"blocked": 1, "pending": 1, "groups": 1},
+            {"blocked": 1, "pending": 1, "password": 1, "groups": 1},
         )
 
     def is_active_user(self, username):
@@ -228,6 +229,19 @@ class UserDb:
     def api_token_scopes(self, username):
         """Return the scopes the user may hold a token of: `admin` for an approver."""
         return _api_token_scopes(self._login_state(username))
+
+    def is_current_session(self, session_data, username):
+        """Report whether a session belongs to an active user and current password.
+
+        A session without a stamp fails this, so it cannot outlive a password change
+        that happened before its next use.
+        """
+        user = self._login_state(username)
+        if user is None or user.get("blocked") or user.get("pending"):
+            return False
+        return session_matches_password(
+            session_data, username, user.get("password", "")
+        )
 
     def api_token_grant(self, token):
         """Return the active user a token acts for and its scope, or None.
