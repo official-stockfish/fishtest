@@ -22,24 +22,24 @@ classifiers = [
 ]
 dependencies = [
     "awscli>=1.46.3",
-    "email-validator>=2.3.0",
-    "fastapi>=0.162.2",
+    "email-validator>=2.4.0",
+    "fastapi>=0.165.1",
     "itsdangerous>=2.2.0",
     "jinja2>=3.1.6",
-    "numpy>=2.5.4",
-    "pymongo>=4.19.0",
-    "python-multipart>=0.0.33",
-    "regex>=2026.11.7",
+    "numpy>=2.5.5",
+    "pymongo>=4.20.2",
+    "python-multipart>=0.0.34",
+    "regex>=2026.12.2",
     "requests>=2.34.2",
     "scipy>=1.18.1",
-    "uvicorn>=0.54.0",
+    "uvicorn>=0.55.0",
     "vtjson>=2.3.0",
     "zxcvbn>=4.5.0",
 ]
 
 [dependency-groups]
 test = [
-    "httpx2>=2.16.0",
+    "httpx2>=2.18.0",
 ]
 
 [project.urls]
