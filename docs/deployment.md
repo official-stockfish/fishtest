@@ -157,7 +157,7 @@ User=USER_NAME
 # At 20k workers the primary needs ~15k fds; 32768 provides 2x headroom.
 LimitNOFILE=32768
 
-ExecStart=/home/USER_NAME/fishtest/server/.venv/bin/python -m uvicorn fishtest.app:app --host 127.0.0.1 --port %i --proxy-headers --forwarded-allow-ips=127.0.0.1 --backlog 16384 --log-level warning --workers $UVICORN_WORKERS
+ExecStart=/home/USER_NAME/fishtest/server/.venv/bin/python -m uvicorn fishtest.app:app --host 127.0.0.1 --port %i --proxy-headers --forwarded-allow-ips=127.0.0.1 --backlog 16384 --log-level warning --workers $UVICORN_WORKERS --timeout-keep-alive 75
 Restart=on-failure
 RestartSec=3
 
@@ -196,6 +196,13 @@ sudo systemctl restart fishtest@{8000..8003}
 connection bursts from large worker fleets without dropping connections.
 The value must exceed the peak burst arrival rate during restarts (when
 all backed-off workers reconnect simultaneously).
+
+**`--timeout-keep-alive 75`** -- Keeps idle connections open longer than the
+nginx upstream `keepalive_timeout` (60 s). With a shorter value, such as the
+Uvicorn default of 5 s, Uvicorn can close a connection while nginx sends a
+request on it. nginx then logs `upstream prematurely closed connection` or
+`Connection reset by peer`, and with `proxy_next_upstream off` the client
+receives a 502.
 
 **Do NOT use `--limit-concurrency`.** This flag rejects connections beyond
 the specified limit with HTTP 503 (plain text "Service Unavailable").
@@ -603,6 +610,9 @@ retained per upstream block. At 9,400 workers the sustained request rate
 is ~150 req/s with most requests completing in <100 ms. The value 256
 is generous for localhost backends but harmless -- idle TCP connections
 consume negligible memory.
+
+`keepalive_timeout` must stay below the Uvicorn `--timeout-keep-alive`; see
+[Uvicorn flags](#uvicorn-flags).
 
 ### nginx proxy timeout rationale
 
