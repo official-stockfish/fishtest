@@ -255,6 +255,104 @@
       {% endif %}
     {% endif %}
   </form>
+
+  <section id="api-token" class="mt-4">
+    <h4>API tokens</h4>
+    {% if profile %}
+      <p>
+        Scripts send a token in an <code>Authorization: Bearer</code> header. A
+        <code>read</code> token reads what needs a login; a <code>write</code>
+        token also changes data.
+        {% if api_tokens | selectattr("scope", "equalto", "admin") | list %}
+          An <code>admin</code> token also makes the requests that need an
+          approver.
+        {% endif %}
+        Each scope has one token, and a new one replaces the old.
+      </p>
+      {% if new_api_token %}
+        <div class="alert alert-warning">
+          <p class="mb-2">
+            Copy this <code>{{ new_api_token_scope }}</code> token now. It is not
+            shown again.
+          </p>
+          <code id="new-api-token" class="text-break user-select-all">{{ new_api_token }}</code>
+        </div>
+      {% endif %}
+    {% endif %}
+    <ul id="api-token-status" class="list-unstyled">
+      {% for token in api_tokens %}
+        <li class="mb-2">
+          <code>{{ token.scope }}</code>:
+          {% if token.created %}
+            Created: {{ token.created }}.
+            {{ 'Expired' if token.expired else 'Expires' }}: {{ token.expires }}.
+            {% if token.last_used %}
+              Last used: {{ token.last_used }}.
+            {% else %}
+              Not used yet.
+            {% endif %}
+          {% else %}
+            No token.
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+    {% if profile %}
+      <form id="api_token_form" action="{{ request.url }}" method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="input-group mb-3">
+          <div class="form-floating">
+            <input
+              type="password"
+              class="form-control"
+              id="api_token_password"
+              name="api_token_password"
+              placeholder="Password"
+              autocomplete="current-password"
+              required
+            />
+            <label for="api_token_password" class="d-flex align-items-end">Password</label>
+          </div>
+          <span class="input-group-text toggle-password-visibility" role="button">
+            <i class="fa-solid fa-lg fa-eye pe-none icon-fixed-width"></i>
+          </span>
+        </div>
+        <div class="form-floating mb-3">
+          <select class="form-select" id="api_token_scope" name="api_token_scope">
+            {% for token in api_tokens %}
+              <option value="{{ token.scope }}">{{ token.scope }}</option>
+            {% endfor %}
+          </select>
+          <label for="api_token_scope">Scope</label>
+        </div>
+        <div class="form-floating mb-3">
+          <select class="form-select" id="api_token_lifetime" name="api_token_lifetime">
+            {% for days in api_token_lifetimes %}
+              <option value="{{ days }}"{{ ' selected' if days == api_token_default_lifetime }}>{{ days }} days</option>
+            {% endfor %}
+          </select>
+          <label for="api_token_lifetime">Lifetime of a new token</label>
+        </div>
+        <div class="d-flex gap-2">
+          <button name="api_token" value="create" type="submit" class="btn btn-primary flex-fill">
+            Create token
+          </button>
+          {% if api_tokens | selectattr("created") | list %}
+            <button name="api_token" value="revoke" type="submit" class="btn btn-danger flex-fill">
+              Revoke token
+            </button>
+          {% endif %}
+        </div>
+      </form>
+    {% elif api_tokens | selectattr("created") | list %}
+      <form id="api_token_revoke_form" action="{{ request.url }}" method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button name="api_token" value="revoke" type="submit" class="btn btn-danger w-100">
+          Revoke tokens
+        </button>
+      </form>
+    {% endif %}
+  </section>
 </div>
 
 <script src="{{ static_url('fishtest:static/js/toggle_password.js') }}"></script>

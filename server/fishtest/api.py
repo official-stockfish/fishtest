@@ -1,6 +1,7 @@
 import base64
 import copy
 import io
+import math
 import os
 import re
 from datetime import UTC, datetime, timedelta
@@ -10,10 +11,17 @@ from fastapi import APIRouter, HTTPException
 from pymongo import DESCENDING
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse, RedirectResponse, StreamingResponse
+from starlette.responses import (
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from valgebra import ValidationError
 
 import fishtest.github_api as gh
+from fishtest.constants import API_TOKEN_SCOPES
+from fishtest.http import boundary
 from fishtest.http.boundary import ApiRequestShim, get_request_shim
 from fishtest.http.settings import ANONYMOUS_RUN_MAX_AGE_DAYS
 from fishtest.schemas import (
@@ -25,6 +33,7 @@ from fishtest.schemas import (
     api_schema,
     bson_numbers,
     gzip_data,
+    revoke_token_schema,
     unix_timestamp_param,
 )
 from fishtest.stats.stat_util import SPRT_elo, get_elo
@@ -35,6 +44,8 @@ WORKER_VERSION = 333
 # The largest filter the notifications client sends, an `$in` over the run ids
 # its LRU holds, is about 30 KB at the schema's list cap.
 ACTIONS_BODY_MAX = 64 * 1024
+# A revocation body holds one token of 53 characters.
+REVOKE_TOKEN_BODY_MAX = 1024
 
 WORKER_API_PATHS = {
     "/api/request_version",
@@ -80,7 +91,7 @@ class GenericApi:
         result["duration"] = (datetime.now(UTC) - self.timestamp()).total_seconds()
         return result
 
-    def handle_error(self, error, status_code=400, *, log=True):
+    def handle_error(self, error, status_code=400, *, log=True, headers=None):
         if error != "":
             api = urlparse(str(self.request.url)).path
             error = f"{api}: {error}"
@@ -89,6 +100,7 @@ class GenericApi:
             raise HTTPException(
                 status_code=status_code,
                 detail=self.add_time({"error": error}),
+                headers=headers,
             )
 
 
@@ -356,10 +368,90 @@ class WorkerApi(GenericApi):
 
 
 class UserApi(GenericApi):
-    def require_login(self):
+    def allow_cross_origin(self):
+        self.request.response.headers["access-control-allow-origin"] = "*"
+        self.request.response.headers["access-control-allow-headers"] = "content-type"
+
+    def refuse(self, error, status_code=400, headers=None):
         # A crawler arrives here at its own rate, so a refusal is not logged.
-        if not self.request.authenticated_userid:
-            self.handle_error("Login required", status_code=401, log=False)
+        self.handle_error(
+            error,
+            status_code=status_code,
+            log=False,
+            headers={**self.request.response.headers, **(headers or {})},
+        )
+
+    def require_login(self):
+        """Admit a session or an API token of the `read` scope, or refuse.
+
+        A session spends the user's limit as a token does, so a script that logs
+        in with the password gains nothing over one that holds a token.
+        """
+        username = self.request.session_userid
+        if username:
+            # The answer depends on the credential, so no cache may keep it.
+            self.request.response.headers["cache-control"] = "no-store"
+            self._refuse_past_the_limit(boundary.api_token_rate_limit.wait(username))
+            return
+        self.require_api_token("read", missing="Login required")
+
+    def _refuse_past_the_limit(self, retry_after):
+        if retry_after:
+            self.refuse(
+                "Too many requests from this user",
+                status_code=429,
+                headers={
+                    "retry-after": str(math.ceil(retry_after)),
+                    "cache-control": "no-store",
+                },
+            )
+
+    def require_api_token(self, scope, *, missing="API token required"):
+        """Return the user of the request's API token if it allows `scope`.
+
+        A scope allows every scope before it in `API_TOKEN_SCOPES`. Otherwise a
+        token answers 403 with the scope it lacks (RFC 6750, section 3.1); a
+        user past the rate limit 429; no token, or a refused one, 401 with
+        `missing`.
+        """
+        username = self.request.api_token_user
+        held = self.request.token_scope
+        if username and API_TOKEN_SCOPES.index(held) >= API_TOKEN_SCOPES.index(scope):
+            self.request.response.headers["cache-control"] = "no-store"
+            return username
+        if username:
+            self.refuse(
+                f"This API token has the {self.request.token_scope} scope, not {scope}",
+                status_code=403,
+                headers={
+                    "www-authenticate": (
+                        f'Bearer error="insufficient_scope", scope="{scope}"'
+                    ),
+                    "cache-control": "no-store",
+                },
+            )
+        if self.request.token_retry_after:
+            self.refuse(
+                "Too many requests with this API token",
+                status_code=429,
+                headers={
+                    "retry-after": str(math.ceil(self.request.token_retry_after)),
+                    "cache-control": "no-store",
+                },
+            )
+        scheme = self.request.headers.get("authorization", "").partition(" ")[0]
+        self.refuse(
+            missing,
+            status_code=401,
+            headers={
+                "www-authenticate": (
+                    'Bearer error="invalid_token"'
+                    if scheme.lower() == "bearer"
+                    else "Bearer"
+                ),
+                "cache-control": "no-store",
+            },
+        )
 
     def require_login_for_old_run(self, run_id):
         # Runs before the database is read, so a refusal costs no cold load.
@@ -445,6 +537,23 @@ class UserApi(GenericApi):
             finished[str(run["_id"])] = run
         return finished
 
+    def revoke_token(self):
+        # Whoever holds a token may end it, so a leaked one needs no owner's login.
+        # The answer is the same whether or not the token existed (RFC 7009,
+        # section 2.2), so it tells nothing about a token.
+        raw_body = self.request.raw_body
+        if len(raw_body) > REVOKE_TOKEN_BODY_MAX:
+            self.refuse(
+                f"request body exceeds {REVOKE_TOKEN_BODY_MAX} bytes",
+                status_code=413,
+            )
+        try:
+            body = revoke_token_schema.load(raw_body, fail_fast=True)
+        except ValidationError:
+            self.refuse('request is not a JSON object with a "token" string')
+        self.request.userdb.revoke_presented_api_token(body["token"])
+        return {}
+
     def actions(self):
         # The body is a MongoDB filter rather than a document, so it is checked
         # against what a filter may say before the database is handed it: an
@@ -453,9 +562,10 @@ class UserApi(GenericApi):
         # check stops at the first failure: a report that reads every failure
         # costs time linear in the body. The size limit bounds the parse.
         # Without a login, only a filter notifications.js sends runs.
+        self.allow_cross_origin()
         raw_body = self.request.raw_body
         if len(raw_body) > ACTIONS_BODY_MAX:
-            self.handle_error(
+            self.refuse(
                 f"request body exceeds {ACTIONS_BODY_MAX} bytes", status_code=413
             )
         try:
@@ -463,8 +573,8 @@ class UserApi(GenericApi):
         except ValidationError as e:
             self.require_login()
             if e.code == "json_invalid":
-                self.handle_error("request is not json encoded")
-            self.handle_error("request is not a filter this endpoint accepts")
+                self.refuse("request is not json encoded")
+            self.refuse("request is not a filter this endpoint accepts")
         anonymous_query = self.anonymous_actions_query(query)
         if anonymous_query is None:
             self.require_login()
@@ -482,18 +592,15 @@ class UserApi(GenericApi):
         for action in actions:
             action["_id"] = str(action["_id"])
             ret.append(action)
-        self.request.response.headers["access-control-allow-origin"] = "*"
-        self.request.response.headers["access-control-allow-headers"] = "content-type"
         return ret
 
     def get_run(self):
+        self.allow_cross_origin()
         run_id = self.request.matchdict["id"]
         self.require_login_for_old_run(run_id)
         run = self.request.rundb.get_run(run_id)
         if run is None:
-            self.handle_error(f"The run {run_id} does not exist", status_code=404)
-        self.request.response.headers["access-control-allow-origin"] = "*"
-        self.request.response.headers["access-control-allow-headers"] = "content-type"
+            self.refuse(f"The run {run_id} does not exist", status_code=404)
         return strip_run(run)
 
     def get_task(self):
@@ -509,7 +616,7 @@ class UserApi(GenericApi):
                 task_id = int(task_id)
                 task = copy.deepcopy(run["tasks"][task_id])
         except Exception:
-            self.handle_error(
+            self.refuse(
                 f"The task {run_id}/{task_id} does not exist",
                 status_code=404,
             )
@@ -541,7 +648,7 @@ class UserApi(GenericApi):
         self.require_login_for_old_run(run_id)
         run = self.request.rundb.get_run(run_id)
         if run is None:
-            self.handle_error(f"The run {run_id} does not exist", status_code=404)
+            self.refuse(f"The run {run_id} does not exist", status_code=404)
         results = run["results"]
         if "sprt" not in run["args"]:
             return {}
@@ -785,9 +892,17 @@ async def api_active_runs(request: Request):
 
 
 @router.get("/api/finished_runs")
-async def api_finished_runs(request: Request):
+async def api_finished_runs(request: Request, response: Response):
     api = UserApi(ApiRequestShim(request))
-    return await run_in_threadpool(api.finished_runs)
+    result = await run_in_threadpool(api.finished_runs)
+    response.headers.update(api.request.response.headers)
+    return result
+
+
+@router.post("/api/revoke_token")
+async def api_revoke_token(request: Request):
+    api = UserApi(await get_request_shim(request))
+    return await run_in_threadpool(api.revoke_token)
 
 
 @router.post("/api/actions")
@@ -805,15 +920,19 @@ async def api_get_run(id, request: Request):
 
 
 @router.get("/api/get_task/{id}/{task_id}")
-async def api_get_task(id, task_id, request: Request):
+async def api_get_task(id, task_id, request: Request, response: Response):
     api = UserApi(ApiRequestShim(request, matchdict={"id": id, "task_id": task_id}))
-    return await run_in_threadpool(api.get_task)
+    result = await run_in_threadpool(api.get_task)
+    response.headers.update(api.request.response.headers)
+    return result
 
 
 @router.get("/api/get_elo/{id}")
-async def api_get_elo(id, request: Request):
+async def api_get_elo(id, request: Request, response: Response):
     api = UserApi(ApiRequestShim(request, matchdict={"id": id}))
-    return await run_in_threadpool(api.get_elo)
+    result = await run_in_threadpool(api.get_elo)
+    response.headers.update(api.request.response.headers)
+    return result
 
 
 @router.get("/api/calc_elo")

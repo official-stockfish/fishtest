@@ -32,6 +32,7 @@ from valgebra import ValidationError
 
 import fishtest.github_api as gh
 import fishtest.stats.stat_util
+from fishtest.constants import API_TOKEN_SCOPES
 from fishtest.http.boundary import (
     build_template_context,
     commit_session_response,
@@ -57,6 +58,8 @@ from fishtest.http.open_graph import (
 )
 from fishtest.http.settings import (
     ACTIONS_PAGE_SIZE,
+    API_TOKEN_DEFAULT_LIFETIME_DAYS,
+    API_TOKEN_LIFETIMES_DAYS,
     CONTRIBUTORS_MAX_ALL,
     CONTRIBUTORS_PAGE_SIZE,
     NNS_MAX_ALL,
@@ -1785,6 +1788,77 @@ def user_management(request: _ViewContext) -> dict[str, Any] | Response:  # noqa
     )
 
 
+def _apply_api_token_form(
+    request: _ViewContext,
+    user_data: dict[str, Any],
+) -> str | None:
+    """Create or revoke the logged-in user's API token of the chosen scope.
+
+    Return a new token, which the response shows once. It stays out of the flash
+    messages because the session cookie is signed, not encrypted.
+    """
+    password = _form_string_value(request.POST, "api_token_password").strip()
+    # Temporary comparison until passwords are hashed.
+    if password != user_data["password"].strip():
+        request.session.flash("Invalid password!", "error")
+        return None
+    action = _form_string_value(request.POST, "api_token")
+    scope = _form_string_value(request.POST, "api_token_scope")
+    if scope not in API_TOKEN_SCOPES:
+        request.session.flash("Choose a token scope", "error")
+        return None
+    if action == "create":
+        if scope not in request.userdb.api_token_scopes(user_data["username"]):
+            request.session.flash("Only an approver holds an admin token", "error")
+            return None
+        lifetimes = {str(days): days for days in API_TOKEN_LIFETIMES_DAYS}
+        lifetime_days = lifetimes.get(
+            _form_string_value(request.POST, "api_token_lifetime"),
+        )
+        if lifetime_days is None:
+            request.session.flash("Choose a token lifetime", "error")
+            return None
+        token = request.userdb.create_api_token(
+            user_data["username"],
+            scope,
+            lifetime_days,
+        )
+        if token is None:
+            request.session.flash("This account cannot have an API token", "error")
+        return token
+    if action == "revoke":
+        request.userdb.revoke_api_token(user_data["username"], scope=scope)
+        request.session.flash(f"API token revoked: {scope}")
+    return None
+
+
+def _api_token_rows(
+    records: dict[str, dict[str, Any]],
+    scopes: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    """Describe the user's token of each scope held or open to the user."""
+    now = datetime.now(UTC)
+    rows = []
+    for scope in API_TOKEN_SCOPES:
+        if scope not in scopes and scope not in records:
+            continue
+        record = records.get(scope)
+        if record is None:
+            rows.append({"scope": scope, "created": None})
+            continue
+        last_used = record.get("last_used_at")
+        rows.append(
+            {
+                "scope": scope,
+                "created": format_date(record["created_at"]),
+                "expires": format_date(record["expires_at"]),
+                "expired": now >= record["expires_at"],
+                "last_used": format_date(last_used) if last_used else None,
+            },
+        )
+    return rows
+
+
 def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C901, PLR0911, PLR0912, PLR0915
     _append_no_store_headers(request)
     userid = ensure_logged_in(request)
@@ -1800,7 +1874,14 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
     user_data = request.userdb.get_user(user_name)
     if user_data is None:
         raise StarletteHTTPException(status_code=404)
-    if "user" in request.POST:
+    new_api_token = None
+    if profile and "api_token" in request.POST:
+        new_api_token = _apply_api_token_form(request, user_data)
+    elif _form_string_value(request.POST, "api_token") == "revoke":
+        # Another user's page: only an approver gets here, and ends every token.
+        if request.userdb.revoke_api_token(user_name, revoked_by=userid):
+            request.session.flash("API tokens revoked")
+    elif "user" in request.POST:
         if profile:
             old_password = _form_string_value(request.POST, "old_password").strip()
             new_password = _form_string_value(request.POST, "password").strip()
@@ -1824,6 +1905,9 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                     if strong_password:
                         user_data["password"] = new_password
                         request.session.flash("Success! Password updated")
+                        # Whoever knew the old password could have made the token.
+                        if request.userdb.revoke_api_token(user_name):
+                            request.session.flash("API token revoked")
                     else:
                         request.session.flash(password_err, "error")
                         return home(request)
@@ -1863,6 +1947,9 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
                 + " user "
                 + user_name,
             )
+            # Before the save, so a failed save leaves no token behind a block. An
+            # unblock revokes too: the user may have been blocked outside this form.
+            request.userdb.revoke_api_token(user_name)
             request.userdb.clear_cache()
             request.userdb.save_user(user_data)
             request.actiondb.block_user(
@@ -1903,7 +1990,6 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
     registration_time_label = (
         format_date(registration_time) if registration_time else "Unknown"
     )
-
     return {
         "user": user_data,
         "limit": request.userdb.get_machine_limit(user_name),
@@ -1914,6 +2000,18 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
         "form_action": request.url,
         "registration_time_label": registration_time_label,
         "blocked": bool(user_data.get("blocked", False)),
+        "new_api_token": new_api_token,
+        "new_api_token_scope": (
+            _form_string_value(request.POST, "api_token_scope")
+            if new_api_token
+            else None
+        ),
+        "api_tokens": _api_token_rows(
+            request.userdb.get_api_tokens(user_name),
+            request.userdb.api_token_scopes(user_name),
+        ),
+        "api_token_lifetimes": API_TOKEN_LIFETIMES_DAYS,
+        "api_token_default_lifetime": API_TOKEN_DEFAULT_LIFETIME_DAYS,
     }
 
 

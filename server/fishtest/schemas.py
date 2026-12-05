@@ -72,6 +72,7 @@ from valgebra import (
 
 import fishtest.stats.stat_util
 from fishtest.constants import (
+    API_TOKEN_SCOPES,
     PASSWORD_MAX_LENGTH,
     VALID_USERNAME_PATTERN,
     supported_arches,
@@ -382,6 +383,20 @@ user_schema = Validator(
         "groups": Annotated[list[str], at.Predicate(is_unique)],
         "tests_repo": tests_repo,
         "machine_limit": uint,
+    }
+)
+
+revoke_token_schema = Validator({"token": str})
+
+api_token_schema = Validator(
+    {
+        "_id?": ObjectId,
+        "token_hash": Annotated[str, Regex(r"[0-9a-f]{64}")],
+        "username": username,
+        "scope": Literal[API_TOKEN_SCOPES],
+        "created_at": datetime_utc,
+        "expires_at": datetime_utc,
+        "last_used_at?": datetime_utc,
     }
 )
 

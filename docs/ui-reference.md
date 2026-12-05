@@ -70,8 +70,8 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 | `/actions` | GET | `actions` | `actions.html.j2` | Full page plus htmx content fragment; full-page responses render route-specific Open Graph metadata that preserves the current query string in `og:url` and summarizes the first visible action row |
 | `/contributors` | GET | `contributors` | `contributors.html.j2` | HX: `contributors_content_fragment`; paginated (100/page) |
 | `/contributors/monthly` | GET | `contributors_monthly` | `contributors.html.j2` | HX: `contributors_content_fragment`; paginated (100/page) |
-| `/user/{username}` | GET, POST | `user` | `user.html.j2` | CSRF |
-| `/user` | GET, POST | `user` | `user.html.j2` | CSRF |
+| `/user/{username}` | GET, POST | `user` | `user.html.j2` | CSRF; manages the API tokens when `{username}` is the logged-in user; an approver sees and revokes another user's tokens |
+| `/user` | GET, POST | `user` | `user.html.j2` | CSRF; manages the API tokens |
 | `/user_management` | GET | `user_management` | `user_management.html.j2` | HX: `user_management_content_fragment` |
 | `/user_management/pending_count` | GET | `user_management_pending_count` | `pending_users_nav_fragment.html.j2` | Sidebar status fragment; the stable wrapper and, for a logged-in user, the poll triggers live in `base.html.j2`. This route returns only the `Users` anchor HTML, and `204` for an anonymous request |
 | `/workers/{worker_name}` | GET, POST | `workers` | `workers.html.j2` | CSRF; HX: `workers_content_fragment` |
@@ -546,6 +546,23 @@ page metadata.
 1. `POST /logout` calls `forget(request)`.
 2. Session dict is cleared and `session_force_clear` is set.
 3. Redirect to `/tests`.
+
+### API tokens
+
+The `/user` page in profile mode creates, replaces, and revokes the user's API
+tokens after checking the current password. The form names the scope, `read` or
+`write`, or for an approver `admin`, and a new token lasts the lifetime chosen
+in it; a new token replaces the user's token of the same scope. The page shows,
+for each scope the user holds or may create, when the token was created, when it
+expires, and when it was last used, or that there is none. The response to a new token shows it once, with its scope,
+outside the flash messages, because the session cookie is signed and not
+encrypted. Page routes do not accept a token.
+
+On another user's page an approver sees the same dates and a "Revoke tokens"
+button, which ends every token of the user, without a password and without a
+way to create a token. The server log names the approver.
+The [API reference](api-reference.md#api-tokens) holds the header contract
+and what revokes a token.
 
 ### Access control
 

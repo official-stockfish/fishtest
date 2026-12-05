@@ -133,7 +133,7 @@ fishtest/
   config, and multi-instance testing.
 - [Architecture Overview](docs/architecture.md) — server design and
   threading model.
-- [API Reference](docs/api-reference.md) — worker API endpoints.
+- [API Reference](docs/api-reference.md) — worker and read-only API endpoints, API tokens.
 - [Wiki Contributing Page](https://github.com/official-stockfish/fishtest/wiki/Contributing-to-Fishtest) - development environment setup, coding styles, development wrokflow.
 - [Coding Style Guide (Issue #634)](https://github.com/official-stockfish/fishtest/issues/634)
   — original style discussion.

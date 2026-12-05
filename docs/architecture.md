@@ -29,7 +29,7 @@ server/
 |   |-- views_machines.py    -- Machines-page helpers (normalization, filter state)
 |   |-- views_run.py         -- Run creation/modification helpers (validation, lifecycle)
 |   |-- rundb.py             -- RunDb: run lifecycle, task distribution, caching
-|   |-- userdb.py            -- UserDb: authentication, groups, registration
+|   |-- userdb.py            -- UserDb: authentication, groups, registration, API tokens
 |   |-- actiondb.py          -- ActionDb: audit log
 |   |-- workerdb.py          -- WorkerDb: worker blocking
 |   |-- kvstore.py           -- KeyValueStore: key-value metadata (books, legacy usernames,
@@ -426,7 +426,7 @@ These are not HTTP modules. They encapsulate business logic and MongoDB access.
 | Adapter | Module | Responsibility |
 |---------|--------|----------------|
 | `RunDb` | `rundb.py` | Run lifecycle, task assignment, result aggregation, run cache |
-| `UserDb` | `userdb.py` | User CRUD, authentication, group membership |
+| `UserDb` | `userdb.py` | User CRUD, authentication, group membership, API tokens |
 | `ActionDb` | `actiondb.py` | Audit trail for user and system actions |
 | `WorkerDb` | `workerdb.py` | Worker ban list management |
 | `KeyValueStore` | `kvstore.py` | Lightweight key-value pairs in MongoDB |
