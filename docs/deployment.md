@@ -220,6 +220,32 @@ for the full analysis. There is no need for an HTTP-layer concurrency cap.
 production (`openapi_url` defaults to `None`). Set `OPENAPI_URL=/openapi.json`
 in the environment to re-enable during development.
 
+## Database indexes
+
+Indexes are created by hand. `server/utils/create_indexes.py` drops and
+re-creates the indexes of each collection named on its command line, on the
+local `fishtest_new` database. With no argument it prints the current indexes.
+
+```bash
+cd /home/USER_NAME/fishtest/server
+.venv/bin/python utils/create_indexes.py api_tokens
+```
+
+The `api_tokens` collection needs this before API tokens are used. Without the
+indexes each token lookup scans the collection, one token per user and scope
+is not enforced, and expired tokens stay in the collection.
+
+## MongoDB hardening
+
+Fishtest runs no server-side JavaScript, so disable it in `mongod.conf`. Any
+caller that reaches a raw query filter can otherwise run code in the database
+with `$where`, whose cost has no index to bound it.
+
+```yaml
+security:
+  javascriptEnabled: false
+```
+
 ## nginx configuration
 
 The nginx setup uses three configuration files:
@@ -335,7 +361,7 @@ map $uri $backends {
     ~^/api/(nn|pgn|run_pgns)/              backend_8002;
     ~^/api/upload_pgn                      backend_8003;
     ~^/tests/(finished|machines|user)      backend_8002;
-    ~^/(actions/|contributors)             backend_8002;
+    ~^/(actions(?:/|$)|contributors(?:/|$))  backend_8002;
     ~^/(api|tests)/                        backend_8000;
     default                                backend_8001;
 }
