@@ -18,6 +18,8 @@ web UI and external tools, which need no account.
   - 401: a wrong username or password, a blocked or pending account, and every
     refused `stop_run`.
   - 404: a run, task, network or PGN a read-only endpoint cannot find.
+  - 413: an `/api/actions` body over its size limit.
+  - 503: an `/api/actions` filter MongoDB does not answer in time.
 - An outcome the run database decides returns HTTP 200 with a status flag:
   `"task_waiting": false` from `request_task`, `"task_alive": false` from
   `update_task`, `beat`, `request_spsa` and `failed_task`. An `info` or
@@ -288,7 +290,8 @@ server can check that the worker holds that task.
 
 ## Read-only endpoints
 
-These endpoints need no authentication.
+These endpoints need no authentication. The MCP endpoint serves the same data
+to Model Context Protocol clients; see [MCP endpoint](mcp.md).
 
 ### GET /api/active_runs
 
@@ -310,9 +313,29 @@ Returns 50 finished runs per page, keyed by run ID.
 
 ### POST /api/actions
 
-Returns up to 200 event-log entries matching the MongoDB filter in the JSON
-body, in the collection's natural order. A body that is not a valid filter
-returns `[]`. The response allows any origin.
+Returns up to 200 event-log entries matching the JSON query body, newest
+first. The body is a MongoDB filter, validated against `action_query_schema`
+before the database is handed it. A body over the size limit is a `413`. A
+body that is not JSON, or a filter outside the table below, is a `400` with a
+fixed error that does not name the part that failed. A filter MongoDB does not
+answer within 2000 ms is a `503`: a filter on `action`, `username`, `run_id` or
+`time` is read from an index, one on another field alone reads the whole
+collection. The response allows any origin.
+
+What a filter may say:
+
+| Part | Accepted |
+|------|----------|
+| Fields | `action`, `username`, `worker`, `run_id`, `run`, `task_id`, `time`, `message`, `nn`, `user` |
+| Match | a JSON constant (equality), or a document of comparisons |
+| Comparisons | `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin` |
+| Boolean | `$and`, `$or`, `$nor`, over filters of the same shape |
+| Sizes | a body of at most 64 KiB, at most 1000 terms in an `$in`/`$nin`, at most 16 clauses in a boolean |
+
+Anything else is refused, which is the point of listing rather than excluding:
+`$where`, `$expr`, `$function` and `$accumulator` each run a caller's code on
+the database server, and `$regex` backtracks. An empty body `{}` matches every
+action, so it returns the 200 most recent.
 
 ### GET /api/get_run/{id}
 
@@ -366,15 +389,28 @@ Returns the server's GitHub API rate limit.
 
 ## Validation
 
-Request bodies are validated against vtjson schemas in `schemas.py`:
+Request bodies are validated against the valgebra schemas in `schemas.py`:
 
+- `action_query_schema`: the MongoDB filter `POST /api/actions` takes, which
+  states what a filter may ask rather than what a document is.
 - `api_access_schema`: the credentials, `password` and
   `worker_info.username`; other keys are allowed.
 - `api_schema`: the whole body of every worker endpoint except
   `request_version`.
 - `gzip_data`: the decoded PGN upload starts with the gzip signature.
 
-A failed validation returns HTTP 400.
+A failed validation returns HTTP 400. The error of a worker request outside
+`api_schema` lists the first five failures.
+
+A request body is standard JSON (RFC 8259) in UTF-8. `NaN`, `Infinity` and
+`-Infinity`, an unpaired surrogate escape, a leading byte order mark, and
+nesting past the parser's depth limit are not, and a body with any of them is
+a `400` with the error `request is not json encoded`. A number past the float
+range, such as `1e400`, is JSON but reads as an infinity: every worker endpoint
+but `/api/request_version`, which checks the access fields alone, refuses it in
+a float field, and an `/api/actions` filter may compare a field against it.
+An integer past 64 bits, which MongoDB encodes in none, is compared as the
+float it is, as `1e19` is.
 
 ## Adding a new API endpoint
 
@@ -386,8 +422,7 @@ A failed validation returns HTTP 400.
 3. Return a dict with `"duration"` (`GenericApi.add_time()`).
 4. Refuse a request with `GenericApi.handle_error()`, which raises
    `HTTPException` with the error dict as its detail.
-5. Add a vtjson schema in `schemas.py` if the endpoint accepts structured
-   input.
+5. Add a schema in `schemas.py` if the endpoint accepts structured input.
 6. Add a contract test in `tests/test_api.py`.
 7. If the endpoint requires worker authentication, add its path to
    `WORKER_API_PATHS` in `api.py`.

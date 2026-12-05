@@ -15,14 +15,15 @@ system is shaped, and reference tables to look a fact up in.
 
 | Section | Document | Audience | Description |
 |---|---|---|---|
-| Guides | [Development](development.md) | All developers | Dev setup, validation workflows, vtjson rules, OpenAPI, this site |
-| Guides | [Deployment](deployment.md) | Operators | systemd, nginx, kernel tuning, capacity audit |
+| Guides | [Development](development.md) | All developers | Dev setup, validation workflows, valgebra rules, OpenAPI, this site |
+| Guides | [Deployment](deployment.md) | Operators | systemd, nginx, kernel tuning, capacity audit, stored document audit, run float conversion |
 | Explanation | [Architecture](architecture.md) | All contributors | Server structure, module map, request flow, startup/shutdown |
 | Explanation | [Threading model](threading-model.md) | Backend contributors | Async/sync boundaries, threadpool usage, rules for new code |
 | Explanation | [Worker](worker.md) | Worker contributors | Worker architecture, task lifecycle, API usage |
 | Reference | [Worker API reference](api-reference.md) | Worker and integration developers | Worker API endpoints, protocol invariants, error shapes |
 | Reference | [UI routes](ui-reference.md) | UI contributors | UI routes, view dispatch pipeline, htmx fragment dispatch, session/CSRF/auth |
 | Reference | [Templates](templates.md) | UI contributors | Jinja2 environment, template catalog (page + fragment), context contracts |
+| Reference | [MCP endpoint](mcp.md) | Integration developers | MCP endpoint: tools, limits, errors, user-written text |
 | Reference | [External references](references.md) | All developers | FastAPI, Starlette, Jinja2, htmx, Python, MongoDB, and tooling references |
 
 The site serves [`llms.txt`](https://official-stockfish.github.io/fishtest/llms.txt),
@@ -40,7 +41,7 @@ their full text, for tools that read documentation.
 (cd server && FISHTEST_INSECURE_DEV=1 uv run uvicorn fishtest.app:app --reload --port 8000)
 ```
 
-For OpenAPI docs, worker setup, local validation workflows, and vtjson
+For OpenAPI docs, worker setup, local validation workflows, and valgebra
 validation rules, see
 [Development](development.md).
 
@@ -54,7 +55,7 @@ validation rules, see
 | Client interactivity | htmx 4.0.2 (CDN, fragment polling/swaps, OOB updates) |
 | Session management | itsdangerous `TimestampSigner` cookie sessions |
 | Database | MongoDB (pymongo) |
-| Validation | vtjson (schema-first validation; no Pydantic) |
+| Validation | valgebra (schema-first validation; no Pydantic) |
 | Statistics | scipy, numpy (SPRT, ELO calculations) |
 | Python (server) | >= 3.15 |
 | Python (worker) | >= 3.8 |
@@ -125,6 +126,11 @@ uv lock
 After any dependency change, commit both the modified `pyproject.toml` and
 the updated `uv.lock`.
 
+`server/pyproject.toml` holds valgebra below its next minor release. A 0.0.x
+minor of valgebra can change which schemas build, so
+`uv lock --upgrade-package valgebra` stays within the current minor, and taking
+the next one raises both bounds and runs the server tests on it.
+
 ### Pre-commit hooks
 
 The `.pre-commit-config.yaml` runs on every commit:
@@ -144,7 +150,7 @@ Install with: `uv run pre-commit install`
 | Workflow | File | Trigger | What it does |
 |----------|------|---------|-------------|
 | Lint | `lint.yaml` | push, PR, manual | ruff check, import sort and format; Prettier check of the static CSS, HTML and JS; zizmor security audit of the workflows |
-| Server | `server.yaml` | push, PR, manual | Server test suite (MongoDB required) |
+| Server | `server.yaml` | push, PR, manual | Server test suite (MongoDB required); the locked server dependencies audited against the PyPI advisory database |
 | Worker POSIX | `worker_posix.yaml` | push, PR, manual | Worker tests on Linux/macOS |
 | Worker MSYS2 | `worker_msys2.yaml` | push, PR, manual | Worker tests on Windows (MSYS2) |
 | Docs | `docs.yaml` | push, PR, manual | Build this site with `zensical build --strict`; a push to `master`, or on a fork to the branch named by the `DOCS_PAGES_BRANCH` variable, publishes it to GitHub Pages |

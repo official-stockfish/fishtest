@@ -1,18 +1,24 @@
 """Test RunDb persistence and run lifecycle behavior."""
 
 import gzip
+import json
 import random
 import sys
 import unittest
 from datetime import UTC, datetime, timedelta
+from unittest import mock
 
 import test_support
 from bson.objectid import ObjectId
 from pymongo import DESCENDING
+from pymongo.errors import ExecutionTimeout
 
+import fishtest.github_api as gh
 from fishtest.api import WORKER_VERSION
 from fishtest.run_cache import Prio
+from fishtest.schemas import REPORT_LIMIT, books_schema, runs_schema
 from fishtest.spsa_handler import _pack_flips, _unpack_flips
+from fishtest.stats import stat_util
 
 
 class CreateRunDBTest(unittest.TestCase):
@@ -91,6 +97,7 @@ class CreateRunDBTest(unittest.TestCase):
         finished: bool = False,
         tests_repo: str = "https://github.com/15408be06cfa0ff6/Stockfish",
         master_repo: str | None = None,
+        sprt: dict | None = None,
     ) -> str:
         num_tasks = 4
         num_games = num_tasks * self.chunk_size
@@ -121,6 +128,7 @@ class CreateRunDBTest(unittest.TestCase):
             auto_purge=False,
             username="TestRunDbUser",
             start_time=datetime.now(UTC),
+            sprt=sprt,
         )
 
         run = self.rundb.get_run(run_id)
@@ -298,6 +306,68 @@ class CreateRunDBTest(unittest.TestCase):
             "https://github.com/official-stockfish/Stockfish",
         )
 
+    def test_16_new_run_refuses_an_sprt_bound_that_is_not_finite(self):
+        # The run form reads the bounds with `float()`, which takes "inf".
+        def sprt(elo0):
+            return stat_util.SPRT(
+                alpha=0.05,
+                beta=0.05,
+                elo0=elo0,
+                elo1=2.0,
+                elo_model="normalized",
+                batch_size=8,
+            )
+
+        self._create_test_run(sprt=sprt(0.0))
+        with self.assertRaisesRegex(Exception, "does not validate"):
+            self._create_test_run(sprt=sprt(float("inf")))
+
+    def test_17_a_refused_run_names_each_bad_field(self):
+        sprt = stat_util.SPRT(
+            alpha=0.05,
+            beta=0.05,
+            elo0=float("nan"),
+            elo1=float("inf"),
+            elo_model="normalized",
+            batch_size=8,
+        )
+        with self.assertRaises(Exception) as caught:
+            self._create_test_run(sprt=sprt)
+        self.assertIn("args.sprt.elo0", str(caught.exception))
+        self.assertIn("args.sprt.elo1", str(caught.exception))
+
+    def test_18_the_log_of_a_broken_cache_lists_its_first_entries(self):
+        # The report stops at its first failures, in the cache's own order.
+        broken = {f"host{i:03}-4cores-abcd{i:04}": None for i in range(100)}
+        with (
+            mock.patch.object(self.rundb, "wtt_map", broken),
+            mock.patch.object(self.rundb.run_cache, "validate"),
+            mock.patch.object(self.rundb.actiondb, "log_message") as log,
+        ):
+            self.rundb.validate_data_structures()
+        message = log.call_args.kwargs["message"]
+        listed = [name for name in broken if name in message]
+        self.assertEqual(listed, list(broken)[:REPORT_LIMIT])
+
+    def test_19_a_run_id_in_capitals_names_the_cached_run(self):
+        # ObjectId reads hex in either case, so a URL may name a run in
+        # capitals. The cache and the run lock key the run by the id the run
+        # carries, which the cache schema states.
+        run_id = self._create_test_run()
+        run = self.rundb.get_run(run_id)
+        self.assertIs(self.rundb.get_run(run_id.upper()), run)
+        self.assertIs(
+            self.rundb.active_run_lock(run_id.upper()),
+            self.rundb.active_run_lock(run_id),
+        )
+        cache = self.rundb.run_cache.run_cache
+        with self.rundb.run_cache.run_cache_lock:
+            del cache[run_id]
+        self.assertEqual(self.rundb.get_run(run_id.upper())["_id"], run["_id"])
+        self.assertIn(run_id, cache)
+        self.assertNotIn(run_id.upper(), cache)
+        self.rundb.run_cache.validate()
+
     def test_20_update_task(self):
         run_id = self._create_test_run()
         run = self.rundb.get_run(run_id)
@@ -370,6 +440,28 @@ class CreateRunDBTest(unittest.TestCase):
             {},
         )
         self.assertEqual(run, {"task_alive": False})
+
+    def test_21_the_run_writers_store_the_types_the_schema_states(self):
+        # A field states the type it stores, so the writers that fill a live
+        # run must store that type: the throughput and rate updates, the
+        # scheduler's itp, and the finishing write, whose zeros are float
+        # literals the finished-run rule pins. The helper's task is a stub no
+        # worker was given, so the run is checked as new_run wrote it.
+        run_id = self._create_test_run()
+        run = self.rundb.get_run(run_id)
+        run["tasks"] = []
+        self.rundb.buffer(run, priority=Prio.SAVE_NOW)
+        runs_schema.validate(run, fail_fast=True)
+
+        # The two updates walk every unfinished run, and the other tests leave
+        # runs with stub tasks behind, so they are pointed at this one.
+        with mock.patch.object(self.rundb, "unfinished_runs", {run_id}):
+            self.rundb.update_nps_gpm()
+            self.rundb.update_itp()
+        runs_schema.validate(self.rundb.get_run(run_id), fail_fast=True)
+
+        self.rundb.set_inactive_run(self.rundb.get_run(run_id))
+        runs_schema.validate(self.rundb.get_run(run_id), fail_fast=True)
 
     def test_30_finish(self):
         run_id = self._create_test_run()
@@ -491,6 +583,11 @@ class CreateRunDBTest(unittest.TestCase):
     def test_43_text_search_to_info_regex_single_word(self):
         result = self.rundb._text_search_to_info_regex("ltc")
         self.assertEqual(result, r"\bltc\b")
+
+    def test_43b_text_search_to_info_regex_writes_a_nul_as_an_escape(self):
+        # MongoDB refuses a pattern holding a NUL, and matches one as \x00.
+        result = self.rundb._text_search_to_info_regex('a\x00b "c\x00 d"')
+        self.assertEqual(result, r"\ba\x00b\b|c\x00\ d")
 
     def test_44_text_search_to_info_regex_multiple_words(self):
         result = self.rundb._text_search_to_info_regex("ltc lmr")
@@ -785,6 +882,141 @@ class CreateRunDBTest(unittest.TestCase):
                 }
             )
 
+    def test_56_finished_runs_read_a_time_window(self):
+        # `last_updated` holds the window's start and `until` leaves out its
+        # end, on one user's runs, on several merged and on all of them.
+        now = datetime.now(UTC).replace(microsecond=0)
+        users = ["window-user-a", "window-user-b"]
+        docs = [
+            {
+                "_id": ObjectId(),
+                "finished": True,
+                "deleted": False,
+                "args": {"username": users[age % 2], "info": "window row"},
+                "last_updated": now - timedelta(minutes=age),
+            }
+            for age in range(4)
+        ]
+        self.rundb.runs.insert_many(docs)
+        start, end = now - timedelta(minutes=2), now - timedelta(minutes=1)
+        try:
+            for filters in (
+                {"username": users[0]},
+                {"usernames": users, "limit": 10},
+                {},
+            ):
+                finished_runs, count = self.rundb.get_finished_runs(
+                    **filters, last_updated=start, until=now
+                )
+                ages = [
+                    (now - run["last_updated"]) // timedelta(minutes=1)
+                    for run in finished_runs
+                    if run["args"]["username"] in users
+                ]
+                expected = [1, 2] if "username" not in filters else [2]
+                self.assertEqual(ages, expected, filters)
+                if filters:
+                    self.assertEqual(count, len(expected), filters)
+            finished_runs, _ = self.rundb.get_finished_runs(
+                usernames=users, limit=10, until=end
+            )
+            self.assertEqual(len(finished_runs), 2)
+        finally:
+            self.rundb.runs.delete_many({"args.username": {"$in": users}})
+
+    def test_57_finished_runs_read_the_runs_that_set_an_arch_filter(self):
+        now = datetime.now(UTC)
+        user = "arch-filter-user"
+        docs = [
+            {
+                "_id": ObjectId(),
+                "finished": True,
+                "deleted": False,
+                "args": {"username": user, "info": "arch row", **arch_filter},
+                "last_updated": now - timedelta(minutes=age),
+            }
+            for age, arch_filter in enumerate(
+                (
+                    {"arch_filter": "avx2"},
+                    {"arch_filter": ""},
+                    {"arch_filter": "avx2"},
+                    {"arch_filter": "icl"},
+                    {},
+                )
+            )
+        ]
+        self.rundb.runs.insert_many(docs)
+        try:
+            # A run that sets no filter, or an empty one, adds none.
+            arch_filters = self.rundb.get_finished_runs_arch_filters(
+                username=user, max_time_ms=2000
+            )
+            self.assertEqual(sorted(arch_filters), ["avx2", "icl"])
+            finished_runs, count = self.rundb.get_finished_runs(
+                username=user, arch_filters=["avx2"], max_time_ms=2000
+            )
+            self.assertEqual(count, 2)
+            self.assertEqual(
+                [run["_id"] for run in finished_runs], [docs[0]["_id"], docs[2]["_id"]]
+            )
+            # A count past its time bound is past it without the hint too, so
+            # it is not read again.
+            timeout = ExecutionTimeout("time limit exceeded")
+            with (
+                mock.patch.object(
+                    self.rundb.runs, "count_documents", side_effect=timeout
+                ) as count_documents,
+                self.assertRaises(ExecutionTimeout),
+            ):
+                self.rundb.get_finished_runs(username=user, max_time_ms=1)
+            count_documents.assert_called_once()
+        finally:
+            self.rundb.runs.delete_many({"args.username": user})
+
+    def test_58_finished_runs_read_the_runs_that_set_an_option(self):
+        user = "option-user"
+        options = [
+            ("Hash=16 nodestime=600", "Hash=16"),
+            ("Hash=16", "SyzygyPath=/a.b"),
+            ("nodestimeX=1", ""),
+            ("a+b=1", ""),
+            ("", "Threads=2 NODESTIME=10"),
+            ("aab=1", ""),
+        ]
+        docs = [
+            {
+                "_id": ObjectId(),
+                "finished": True,
+                "deleted": False,
+                "args": {"username": user, "new_options": new, "base_options": base},
+                "last_updated": datetime.now(UTC),
+            }
+            for new, base in options
+        ]
+        self.rundb.runs.insert_many(docs)
+        try:
+            # A name matched whole and whatever its case, in either engine's
+            # options, and as written: a pattern character matches itself.
+            for option, expected in (
+                ("nodestime", [0, 4]),
+                ("SYZYGYPATH", [1]),
+                ("a+b", [3]),
+                ("aab", [5]),
+                ("time", []),
+            ):
+                finished_runs, count = self.rundb.get_finished_runs(
+                    username=user, option=option
+                )
+                ids = {run["_id"] for run in finished_runs}
+                self.assertEqual(
+                    sorted(i for i, doc in enumerate(docs) if doc["_id"] in ids),
+                    expected,
+                    option,
+                )
+                self.assertEqual(count, len(expected), option)
+        finally:
+            self.rundb.runs.delete_many({"args.username": user})
+
     def test_60_has_run_pgns_matches_only_the_run_task_pgns(self):
         run_id = "0123456789abcdef01234567"
         other_run_id = "0123456789abcdef01234568"
@@ -815,6 +1047,49 @@ class CreateRunDBTest(unittest.TestCase):
             self.assertTrue(isinstance(b, bytes))
             c = _unpack_flips(b, length=L)
             self.assertEqual(a, c)
+
+
+class UpdateBooksTest(unittest.TestCase):
+    BOOK = {
+        "total": 10,
+        "white": 4,
+        "black": 6,
+        "min_depth": None,
+        "max_depth": 8,
+        "sri": "sha384-" + "A" * 64,
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rundb = test_support.get_rundb()
+
+    def setUp(self):
+        stored = self.rundb.kvstore.get("books")
+        loaded = self.rundb.books
+        self.addCleanup(setattr, self.rundb, "books", loaded)
+        if stored is None:
+            self.addCleanup(self.rundb.kvstore.pop, "books", None)
+        else:
+            self.addCleanup(self.rundb.kvstore.__setitem__, "books", stored)
+
+    def _update_books_from(self, books):
+        download = mock.patch.object(
+            gh, "download_from_github", return_value=json.dumps(books).encode()
+        )
+        with download:
+            self.rundb.update_books()
+
+    def test_a_book_gaining_a_field_is_stored_with_the_declared_fields(self):
+        self._update_books_from({"UHO.epd": {**self.BOOK, "description": "x"}})
+        self.assertEqual(self.rundb.books, {"UHO.epd": self.BOOK})
+        self.assertEqual(self.rundb.kvstore["books"], {"UHO.epd": self.BOOK})
+        self.assertIn(self.rundb.books, books_schema)
+
+    def test_a_book_missing_a_field_keeps_the_stored_books(self):
+        self._update_books_from({"UHO.epd": self.BOOK})
+        self._update_books_from({"UHO2.epd": {"total": 10}})
+        self.assertEqual(self.rundb.books, {"UHO.epd": self.BOOK})
+        self.assertEqual(self.rundb.kvstore["books"], {"UHO.epd": self.BOOK})
 
 
 if __name__ == "__main__":

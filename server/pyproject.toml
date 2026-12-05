@@ -21,11 +21,13 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
 ]
 dependencies = [
+    "annotated-types>=0.8.0",
     "awscli>=1.46.3",
     "email-validator>=2.4.0",
     "fastapi>=0.165.1",
     "itsdangerous>=2.2.0",
     "jinja2>=3.1.6",
+    "mcp>=2.3.0,<3",
     "numpy>=2.5.5",
     "pymongo>=4.20.2",
     "python-multipart>=0.0.34",
@@ -33,7 +35,9 @@ dependencies = [
     "requests>=2.34.2",
     "scipy>=1.18.1",
     "uvicorn>=0.55.0",
-    "vtjson>=2.3.0",
+    "valgebra>=0.0.39,<0.0.40",
+    "valgebra-jsonschema>=0.0.13,<0.0.14",
+    "valgebra-planning[mcp]>=0.0.15,<0.0.16",
     "zxcvbn>=4.5.0",
 ]
 

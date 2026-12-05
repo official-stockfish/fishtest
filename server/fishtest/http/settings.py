@@ -16,9 +16,15 @@ from pathlib import Path
 # Invariant: TASK_SEMAPHORE_SIZE << THREADPOOL_TOKENS to avoid starving
 # /api/beat and /api/update_task during reconnection bursts.
 # Details: docs/threading-model.md (section: "Task scheduling throttle").
+# MCP_CALLS_MAX: Max concurrent MCP tool calls an instance serves, each holding
+# one token while it reads MongoDB.
+# Invariant: MCP_CALLS_MAX << THREADPOOL_TOKENS, so tool calls cannot starve
+# the pages and API routes the same instance serves.
+# Details: docs/threading-model.md (section: "MCP tool-call cap").
 
 THREADPOOL_TOKENS: int = 200
 TASK_SEMAPHORE_SIZE: int = 5
+MCP_CALLS_MAX: int = 8
 
 # htmx polling intervals (seconds), used via Jinja2 global `poll`.
 POLL_MACHINES_HOMEPAGE_S: int = 60
@@ -94,6 +100,8 @@ class AppSettings:
     primary_port: int
     is_primary_instance: bool
     openapi_url: str | None = None
+    mcp_path: str | None = None
+    public_url: str | None = None
 
     @classmethod
     def from_env(cls) -> AppSettings:
@@ -114,9 +122,20 @@ class AppSettings:
         openapi_url_raw = os.environ.get("OPENAPI_URL", "").strip()
         openapi_url: str | None = openapi_url_raw or None
 
+        # The MCP endpoint is off unless MCP_PATH names its path, such as /mcp.
+        mcp_path_raw = os.environ.get("MCP_PATH", "").strip()
+        mcp_path: str | None = mcp_path_raw or None
+
+        # The public URL, such as https://tests.stockfishchess.org; unset in a
+        # development instance served on a local address.
+        public_url_raw = os.environ.get("FISHTEST_URL", "").strip()
+        public_url: str | None = public_url_raw.rstrip("/") or None
+
         return cls(
             port=port,
             primary_port=primary_port,
             is_primary_instance=is_primary_instance,
             openapi_url=openapi_url,
+            mcp_path=mcp_path,
+            public_url=public_url,
         )

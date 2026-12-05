@@ -7,18 +7,36 @@ from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException
+from pymongo import DESCENDING
+from pymongo.errors import ExecutionTimeout
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, StreamingResponse
-from vtjson import ValidationError, validate
+from valgebra import ValidationError
 
 import fishtest.github_api as gh
 from fishtest.http.boundary import ApiRequestShim, get_request_shim
-from fishtest.schemas import api_access_schema, api_schema, gzip_data
+from fishtest.schemas import (
+    ACTION_MESSAGE_SIZE,
+    REPORT_LIMIT,
+    action_query_schema,
+    api_access_schema,
+    api_schema,
+    bson_numbers,
+    gzip_data,
+    unix_timestamp_param,
+)
 from fishtest.stats.stat_util import SPRT_elo, get_elo
 from fishtest.util import strip_run, worker_name
 
 WORKER_VERSION = 333
+
+# The largest filter the notifications client sends, an `$in` over the run ids
+# its LRU holds, is about 30 KB at the schema's list cap.
+ACTIONS_BODY_MAX = 64 * 1024
+# The time MongoDB may spend on one event-log filter. A filter over a field no
+# index covers reads the whole collection; past this bound it is stopped.
+ACTIONS_QUERY_TIME_MAX_MS = 2000
 
 WORKER_API_PATHS = {
     "/api/request_version",
@@ -80,19 +98,17 @@ class WorkerApi(GenericApi):
 
     def __init__(self, request):
         super().__init__(request)
-        # is the request valid json?
+        # Parse the document and check the shape every worker request shares in
+        # one pass on the Rust path. Every endpoint below validates before it
+        # reads the body, so a malformed request fails here.
         try:
-            self.request_body = request.json_body
-        except Exception:
-            self.handle_error("request is not json encoded")
-
-    def validate_username_password(self):
-        # Is the request syntactically correct?
-        try:
-            validate(api_access_schema, self.request_body, "request")
+            self.request_body = api_access_schema.load(request.raw_body)
         except ValidationError as e:
+            if e.code == "json_invalid":
+                self.handle_error("request is not json encoded")
             self.handle_error(str(e))
 
+    def validate_username_password(self):
         # is the supplied password correct?
         token = self.request.userdb.authenticate(
             self.request_body["worker_info"]["username"],
@@ -116,7 +132,7 @@ class WorkerApi(GenericApi):
 
         # Is the request syntactically correct?
         try:
-            validate(api_schema, self.request_body, "request")
+            api_schema.validate(self.request_body, limit=REPORT_LIMIT)
         except ValidationError as e:
             self.handle_error(str(e))
 
@@ -133,7 +149,7 @@ class WorkerApi(GenericApi):
         if "task_id" in self.request_body:
             task_id = self.request_body["task_id"]
 
-            if task_id < 0 or task_id >= len(run["tasks"]):
+            if task_id >= len(run["tasks"]):
                 self.handle_error(
                     f"Invalid task_id {task_id} for run_id {run_id}",
                 )
@@ -197,7 +213,10 @@ class WorkerApi(GenericApi):
         return -1 if user is None else user["cpu_hours"]
 
     def message(self):
-        return self.request_body.get("message", "")
+        # The API accepts any string; an action caps it. Narrow it here, as
+        # ActionDb.log_message does, so a long report is trimmed rather than
+        # accepted and then dropped when the action fails to validate.
+        return self.request_body.get("message", "")[:ACTION_MESSAGE_SIZE]
 
     def stats(self):
         return self.request_body.get("stats", {})
@@ -275,7 +294,7 @@ class WorkerApi(GenericApi):
         self.validate_request()
         try:
             pgn_zip = base64.b64decode(self.pgn())
-            validate(gzip_data, pgn_zip, "pgn")
+            gzip_data.validate(pgn_zip)
         except Exception as e:
             self.handle_error(str(e))
         result = self.request.rundb.upload_pgn(
@@ -370,7 +389,7 @@ class UserApi(GenericApi):
         page_size = 50
 
         last_updated = None
-        if timestamp != "" and re.match(r"^\d{10}(\.\d+)?$", timestamp):
+        if timestamp != "" and unix_timestamp_param.is_valid(timestamp):
             last_updated = datetime.fromtimestamp(float(timestamp))
         elif timestamp != "":
             self.handle_error("Please provide a valid UNIX timestamp.")
@@ -394,15 +413,42 @@ class UserApi(GenericApi):
         return finished
 
     def actions(self):
+        # The body is a MongoDB filter rather than a document, so it is checked
+        # against what a filter may say before the database is handed it: an
+        # operator this does not name would otherwise be one the caller gets to
+        # run. The caller is anonymous, so a refused filter gets a fixed answer
+        # rather than a report, and the check stops at the first failure: a
+        # report that reads every failure costs time linear in the body. The
+        # size limit bounds the parse.
+        raw_body = self.request.raw_body
+        if len(raw_body) > ACTIONS_BODY_MAX:
+            self.handle_error(
+                f"request body exceeds {ACTIONS_BODY_MAX} bytes", status_code=413
+            )
         try:
-            query = self.request.json_body
-            actions = self.request.rundb.db["actions"].find(query).limit(200)
-        except Exception:
-            actions = []
+            query = action_query_schema.load(raw_body, fail_fast=True)
+        except ValidationError as e:
+            if e.code == "json_invalid":
+                self.handle_error("request is not json encoded")
+            self.handle_error("request is not a filter this endpoint accepts")
+        query = bson_numbers(query)
+        # Newest first, the order the `actions_time_id` index keeps.
+        actions = (
+            self.request.rundb.db["actions"]
+            .find(query, max_time_ms=ACTIONS_QUERY_TIME_MAX_MS)
+            .sort([("time", DESCENDING), ("_id", DESCENDING)])
+            .limit(200)
+        )
         ret = []
-        for action in actions:
-            action["_id"] = str(action["_id"])
-            ret.append(action)
+        try:
+            for action in actions:
+                action["_id"] = str(action["_id"])
+                ret.append(action)
+        except ExecutionTimeout:
+            self.handle_error(
+                f"the filter took longer than {ACTIONS_QUERY_TIME_MAX_MS} ms",
+                status_code=503,
+            )
         self.request.response.headers["access-control-allow-origin"] = "*"
         self.request.response.headers["access-control-allow-headers"] = "content-type"
         return ret

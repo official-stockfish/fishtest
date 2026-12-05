@@ -46,6 +46,7 @@ nav:
       - Worker API: api-reference.md
       - UI routes: ui-reference.md
       - Templates: templates.md
+      - MCP endpoint: mcp.md
       - External references: references.md
 
 # Every check the builder makes on a link and on the nav, raised to a warning so
@@ -113,7 +114,7 @@ plugins:
           - index.md: What fishtest is, the technology stack, the project layout, and the map of these pages.
         Guides:
           - development.md: Set up a development server, run the checks and tests, and follow the validation rules.
-          - deployment.md: Run the production server with systemd and nginx, tune the host, and audit its capacity.
+          - deployment.md: Run the production server with systemd and nginx, tune the host, audit its capacity, and audit the stored documents.
         Explanation:
           - architecture.md: The server's modules, request flow, startup and shutdown, and the htmx UI model.
           - threading-model.md: The async and sync boundaries, the threadpool, and the rules for new code.
@@ -122,4 +123,5 @@ plugins:
           - api-reference.md: The worker API endpoints, the protocol invariants, and the error shapes.
           - ui-reference.md: The UI routes, the view dispatch pipeline, htmx fragment dispatch, and session, CSRF and auth.
           - templates.md: The Jinja2 environment, the page and fragment template catalog, and each template's context contract.
+          - mcp.md: The read-only MCP endpoint, its tools, limits and errors, and the user-written text it returns.
           - references.md: The FastAPI, Starlette, Jinja2, htmx, Python, MongoDB and tooling references the code relies on.

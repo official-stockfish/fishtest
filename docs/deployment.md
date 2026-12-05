@@ -35,6 +35,7 @@ Two directories under `/var/www/fishtest` are shared with nginx:
 | `FISHTEST_STATIC_DIR` | No | the package's `static/` | Override the directory mounted at `/static` |
 | `GH_TOKEN` | No | -- | GitHub token sent with the server's GitHub API calls, for a higher rate limit |
 | `OPENAPI_URL` | No | (empty) | Set to `/openapi.json` to enable `/docs` and `/redoc` (development-only) |
+| `MCP_PATH` | No | (empty) | Set to a path such as `/mcp` to serve the read-only MCP endpoint there, for requests naming a local host or the host of `FISHTEST_URL` |
 | `UVICORN_WORKERS` | No | -- | On the primary, an integer other than `1` stops the server at startup |
 | `WEB_CONCURRENCY` | No | -- | Read in place of `UVICORN_WORKERS` when that is unset |
 
@@ -56,7 +57,7 @@ too.
 |----------|------|------------------|
 | Primary | 8000 | Scheduler, GitHub master SHA refresh, aggregated data, cache flush; the worker API except PGN uploads; the run actions (`/tests/run`, `modify`, `stop`, `approve`, `purge`, `delete`); every other `/api/` and `/tests/` path |
 | Secondary | 8001 | The `/tests` homepage and every path no other backend takes |
-| Secondary | 8002 | `/api/actions`, `/api/active_runs`, `/api/calc_elo`; the `/api/nn/`, `/api/pgn/` and `/api/run_pgns/` downloads; `/tests/finished`, `/tests/machines`, `/tests/user`; `/contributors` |
+| Secondary | 8002 | `/api/actions`, `/api/active_runs`, `/api/calc_elo`; the `/api/nn/`, `/api/pgn/` and `/api/run_pgns/` downloads; `/tests/finished`, `/tests/machines`, `/tests/user`; `/contributors`; the MCP endpoint |
 | Secondary | 8003 | PGN uploads (`/api/upload_pgn`) -- 3 Uvicorn workers (production override) |
 
 A secondary answers the worker API except `/api/upload_pgn`, and the run
@@ -88,7 +89,7 @@ flowchart LR
     end
     nginx -->|Worker API| primary
     nginx -->|/tests| tests
-    nginx -->|Read-only UI and API| readonly
+    nginx -->|Read-only UI and API, /mcp| readonly
     nginx -->|/api/upload_pgn| pgn
 ```
 
@@ -189,6 +190,35 @@ Then reload and restart:
 sudo systemctl daemon-reload
 sudo systemctl restart fishtest@{8000..8003}
 ```
+
+### MCP endpoint override
+
+The MCP endpoint is served by 8002, with the read-only API. Create
+`/etc/systemd/system/fishtest@8002.service.d/mcp.conf`:
+
+```ini
+[Service]
+Environment="MCP_PATH=/mcp"
+```
+
+The endpoint answers requests for the host of `FISHTEST_URL`, which the unit
+sets, and nginx routes `/mcp` to 8002 (see below). Before enabling it, run the
+stored document audit with `--mcp`. Removing the override and restarting 8002
+takes the endpoint down; every other route is unchanged.
+
+Once 8002 serves it, check it through nginx from the deployed checkout:
+
+```bash
+cd server
+uv run python utils/mcp_smoke.py https://SERVER_NAME/mcp
+```
+
+The smoke test only reads. It connects once in each protocol era, checks that
+the instance serves the checkout's tool listing, calls each tool with the
+instance's own runs, and checks that a refused call is a tool error and an
+unknown tool a JSON-RPC error. It prints one line per check and exits `1` when
+one fails. Its calls keep to the two requests a second the `mcp` zone below
+admits, so a run takes some 20 seconds.
 
 ### Uvicorn flags
 
@@ -340,6 +370,14 @@ map $uri $backends {
     default                                backend_8001;
 }
 
+# The MCP endpoint: a rate limit per client address and a log naming each
+# call's method and tool (see its location below).
+limit_req_zone $binary_remote_addr zone=mcp:10m rate=2r/s;
+
+log_format mcp '$remote_addr [$time_local] "$request" $status $body_bytes_sent '
+               '"$http_mcp_method" "$http_mcp_name" "$http_user_agent" '
+               '$upstream_response_time';
+
 server {
     listen      443 ssl;
     listen [::]:443 ssl;
@@ -392,6 +430,33 @@ server {
         root         /var/www/fishtest;
         gzip_static  always;
         gunzip       on;
+    }
+
+    # The MCP endpoint and its server card, on 8002. A location of their own,
+    # so a gate, limit or log on `location /` never applies to them, and
+    # nothing here changes what `location /` inherits: nginx inherits a
+    # `limit_req` or an `access_log` only on a level that sets none.
+    location ~ ^/mcp(/server-card)?$ {
+        limit_req                zone=mcp burst=20 nodelay;
+        limit_req_status         429;
+        access_log               /var/log/nginx/access.log main;
+        access_log               /var/log/nginx/mcp.log mcp;
+        client_max_body_size     64k;
+
+        proxy_set_header Host               $http_host;
+        proxy_set_header X-Real-IP          $remote_addr;
+        proxy_set_header X-Forwarded-For    $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto  $scheme;
+        proxy_set_header X-Forwarded-Host   $host;
+        proxy_set_header X-Forwarded-Port   $server_port;
+        proxy_set_header Connection         "";
+        proxy_http_version       1.1;
+        proxy_connect_timeout    2s;
+        proxy_send_timeout       30s;
+        proxy_read_timeout       60s;
+        proxy_redirect           off;
+
+        proxy_pass               http://backend_8002;
     }
 
     location / {
@@ -644,6 +709,11 @@ fs.file-max = 120000
 # each proxied request consumes an ephemeral port; default range (~28k) is too narrow
 net.ipv4.ip_local_port_range = 1024 65535
 
+# the range above holds the instance ports and MongoDB's: reserve them, or an
+# outbound connection takes one as its source port while its server restarts,
+# and the server then fails to bind it ("address already in use")
+net.ipv4.ip_local_reserved_ports = 8000-8003,27017
+
 # fast socket recycling under high connection churn
 net.ipv4.tcp_tw_reuse = 1
 
@@ -726,6 +796,13 @@ range=$((port_high - port_low))
     && pass "${range} (${port_low}-${port_high})" \
     || fail "${range} too narrow"
 
+# kernel: the ports the servers bind are kept out of the ephemeral range
+printf "  %-25s " "reserved ports:"
+reserved=$(cat /proc/sys/net/ipv4/ip_local_reserved_ports)
+[[ "${reserved}" == *8000-8003* && "${reserved}" == *27017* ]] \
+    && pass "${reserved}" \
+    || fail "${reserved:-none}: reserve 8000-8003,27017"
+
 # nginx: total capacity must handle client + upstream connections
 printf "  %-25s " "nginx capacity:"
 w_proc=$(grep -E '^\s*worker_processes' /etc/nginx/nginx.conf \
@@ -802,3 +879,87 @@ fi
 
 echo "----------------------------------------------------"
 ```
+
+## Stored document audit
+
+`server/utils/validate_documents.py` checks the stored documents against the
+schemas and counts the failures. It only reads. Run it on the production host
+before deploying a change to `schemas.py` or a valgebra upgrade, from the
+checkout of the release to deploy: it checks against that checkout's schemas.
+
+```bash
+cd server
+uv run python utils/validate_documents.py
+```
+
+It checks every unfinished run, user, worker and net, and the `books`,
+`legacy_usernames` and `github_api_cache` kvstore entries. `--db` names the
+database (default `fishtest_new`), and `--limit` caps the documents read from
+each collection.
+
+`--mcp` also reads every document the MCP endpoint publishes, each through its
+tool's result contract:
+
+- every run, finished or not, as its `get_run` summary;
+- each test that has played a game as its `get_elo` estimate and its
+  `get_run_stats` statistics;
+- each SPSA tune as its `get_spsa` parameters;
+- each test run's workers as its `get_run_consistency` result, in a second
+  pass that reads the runs' tasks;
+- every stored action as a `search_actions` event;
+- every active task's worker as a `list_active_workers` row;
+- every net as a `list_networks` row;
+- every contributor, all time and this month, as a `list_contributors` row.
+
+Run it before setting `MCP_PATH`. An estimate takes milliseconds, so on a full
+database the audit takes minutes; it prints its progress to stderr every
+10,000 runs. Once the
+endpoint serves, a result its contract refuses is logged as an error naming the
+tool, the call's arguments, and the path and code of the first failure.
+
+The report gives the documents checked and failing per group, then each failure
+by group, path and code, with the `_id` of the first document that has it. A
+list index prints as `[*]`, so one field failing across many tasks counts under
+one path. Runs are grouped by their `version`.
+
+What a failure costs depends on where the server validates the document:
+
+| Group | Validated when | A failing document |
+|---|---|---|
+| `users` | a user is created, or saved by a profile edit, an approval, a block, or a test submitted with a new tests repository | the operation fails |
+| `workers` | a worker is blocked, unblocked or given a message, and when a blocked worker asks for a task | the operation fails |
+| `nns` | a net is uploaded, a test using it is submitted, or a download is counted | the operation fails; a download returns `500` |
+| `runs vN` | one random unfinished run every 3 minutes, and a run when it stops or is deleted | logged: to stdout for a run older than the current run version, to the event log as well otherwise |
+| `kvstore books` | every 15 minutes, with the other internal structures | logged to the event log |
+| `kvstore legacy_usernames` | at startup | the entries that fail are dropped and logged |
+| `kvstore github_api_cache` | at startup | the server starts with an empty cache and logs it |
+| `mcp get_run vN`, `mcp get_elo vN`, `mcp get_run_stats vN` | each MCP tool call that reads the run | the call is a tool error; a run missing a field the tool reads is a JSON-RPC internal error |
+| `mcp get_run_consistency` | each `get_run_consistency` call on the run | the call is a tool error |
+| `mcp list_networks` | each `list_networks` call whose page holds the net | the call is a tool error |
+| `mcp list_contributors user_cache`, `mcp list_contributors top_month` | each `list_contributors` call whose page holds the user | the call is a tool error |
+
+A failing user, worker or net must be corrected before the deploy. A failing
+run is only logged, and stops being checked when it finishes.
+
+## Run float conversion (experimental)
+
+`server/utils/convert_run_floats.py` is experimental and optional. An
+unfinished run created before the float fields were written as floats can
+store an int zero where the schema states a float. The server only logs such
+a run, and the value becomes a float as the run updates, or leaves the check
+when the run finishes. The script converts those values at once: each field
+the schema reports as `float_type` whose stored value is an int, and not a
+bool, becomes the same number as a double. It reads no finished run and
+writes nothing else.
+
+Stop every fishtest instance first: the primary holds unfinished runs in its
+cache and writes them back whole, which undoes the conversion. Without
+`--apply` the script lists the runs and fields it would convert:
+
+```bash
+cd server
+uv run python utils/convert_run_floats.py
+uv run python utils/convert_run_floats.py --apply
+```
+
+Run the stored document audit before and after to compare the failing runs.

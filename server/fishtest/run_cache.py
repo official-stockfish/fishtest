@@ -4,10 +4,9 @@ from enum import IntEnum
 
 from bson.errors import InvalidId
 from bson.objectid import ObjectId
-from vtjson import validate
 
 from fishtest.lru_cache import lru_cache
-from fishtest.schemas import cache_schema
+from fishtest.schemas import REPORT_LIMIT, cache_schema
 from fishtest.schemas import run_id as run_id_schema
 
 
@@ -26,13 +25,15 @@ class RunCache:
         self.run_cache = {}
 
     def active_run_lock(self, run_id):
-        run_id = str(run_id)
+        # ObjectId reads hex in either case; a run's lock is keyed by the
+        # lowercase id the run carries, so every spelling of it shares one lock.
+        run_id = str(run_id).lower()
         return self.__active_run_lock(run_id)
 
     @lru_cache(expiration=10000)
     def __active_run_lock(self, run_id):
         # assertion!
-        validate(run_id_schema, run_id)
+        run_id_schema.validate(run_id)
         return threading.RLock()
 
     def buffer(self, run, *, priority=Prio.NORMAL, create=False):
@@ -84,11 +85,13 @@ class RunCache:
                     print(f"Buffer: update of {run_id} failed", flush=True)
 
     def get_run(self, run_id):
-        run_id = str(run_id)
         try:
-            run_id_obj = ObjectId(run_id)
+            run_id_obj = ObjectId(str(run_id))
         except InvalidId:
             return None
+        # A URL may name the run in capitals; the cache holds one entry per
+        # run, keyed by the id the run carries.
+        run_id = str(run_id_obj)
 
         with self.run_cache_lock:
             if run_id in self.run_cache:
@@ -158,9 +161,4 @@ class RunCache:
 
     def validate(self):
         with self.run_cache_lock:
-            validate(
-                cache_schema,
-                self.run_cache,
-                name="run_cache",
-                subs={"runs_schema": dict},
-            )
+            cache_schema.validate(self.run_cache, limit=REPORT_LIMIT)
