@@ -275,6 +275,14 @@ infrastructure concerns (redirects, monitoring, and unknown-hostname
 rejection) so that named vhosts stay focused on application routing.
 
 ```nginx
+# A request that may carry a credential: anything but a bare GET or HEAD, so a
+# token in the Authorization header or a worker's password in a body.
+map "$request_method:$http_authorization" $credential_in_clear {
+    "GET:"   0;
+    "HEAD:"  0;
+    default  1;
+}
+
 # --- HTTP catch-all ---
 server {
     listen      80 default_server backlog=16384;
@@ -293,6 +301,11 @@ server {
 
     # Everything else -> HTTPS (permanent redirect, preserves method)
     location / {
+        # A credential sent here crossed the network in clear. Refuse it: a
+        # redirect would let the client keep sending it on every request.
+        if ($credential_in_clear) {
+            return 403;
+        }
         return 308 https://$host$request_uri;
     }
 }
@@ -310,6 +323,13 @@ server {
     ssl_reject_handshake on;
 }
 ```
+
+Port 80 answers HTTP 403 rather than a redirect to any request but a GET or
+HEAD without an `Authorization` header: such a request may carry an API token,
+or a worker's password in its body. A script follows a redirect on every
+request and keeps no HSTS state, so a client or a worker set up with `http://`
+would send its credential in clear each time and still work; refused, it fails
+at once.
 
 `backlog=16384` on the `default_server` listen directives sets the kernel TCP
 listen queue for the shared socket. All server blocks on the same address:port
@@ -360,12 +380,15 @@ map $uri $backends {
     ~^/api/(actions|active_runs|calc_elo)  backend_8002;
     ~^/api/(nn|pgn|run_pgns)/              backend_8002;
     ~^/api/upload_pgn                      backend_8003;
-    ~^/api/upload_net/                     backend_8001;
     ~^/tests/(finished|machines|user)      backend_8002;
     ~^/(actions(?:/|$)|contributors(?:/|$))  backend_8002;
     ~^/(api|tests)/                        backend_8000;
     default                                backend_8001;
 }
+
+# The API token routes: a rate limit per client address (see their locations
+# below).
+limit_req_zone $binary_remote_addr zone=api_token:10m rate=1r/s;
 
 server {
     listen      443 ssl;
@@ -421,6 +444,98 @@ server {
         gunzip       on;
     }
 
+    # The API token routes. Locations of their own, so a gate, limit or body
+    # size on `location /` never applies to them; each repeats the proxy
+    # headers, since nginx inherits no `proxy_set_header` into a location that
+    # sets one. A net upload passes its body on as it arrives: the app checks
+    # the token before it reads the body, so nginx stores nothing for a request
+    # the app refuses. The app compresses and checks a net before it answers.
+    location ^~ /api/upload_net/ {
+        limit_req                zone=api_token burst=10 nodelay;
+        limit_req_status         429;
+        client_max_body_size     200m;
+        proxy_request_buffering  off;
+
+        proxy_set_header Host               $http_host;
+        proxy_set_header X-Real-IP          $remote_addr;
+        proxy_set_header X-Forwarded-For    $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto  $scheme;
+        proxy_set_header X-Forwarded-Host   $host;
+        proxy_set_header X-Forwarded-Port   $server_port;
+        proxy_set_header Connection         "";
+        proxy_http_version       1.1;
+        proxy_connect_timeout    2s;
+        proxy_send_timeout       30s;
+        proxy_read_timeout       120s;
+        proxy_redirect           off;
+
+        proxy_pass               http://backend_8001;
+    }
+
+    # The two other routes that take a long body: the net upload page, whose
+    # form holds a net, and a worker's PGN upload. Every other route takes at
+    # most what `location /` allows, so nginx stores no long body for it.
+    location = /upload {
+        client_max_body_size     201m;
+
+        proxy_set_header Host               $http_host;
+        proxy_set_header X-Real-IP          $remote_addr;
+        proxy_set_header X-Forwarded-For    $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto  $scheme;
+        proxy_set_header X-Forwarded-Host   $host;
+        proxy_set_header X-Forwarded-Port   $server_port;
+        proxy_set_header Connection         "";
+        proxy_http_version       1.1;
+        proxy_connect_timeout    2s;
+        proxy_send_timeout       30s;
+        proxy_read_timeout       120s;
+        proxy_redirect           off;
+
+        proxy_pass               http://backend_8001;
+    }
+
+    location = /api/upload_pgn {
+        client_max_body_size     16m;
+
+        proxy_set_header Host               $http_host;
+        proxy_set_header X-Real-IP          $remote_addr;
+        proxy_set_header X-Forwarded-For    $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto  $scheme;
+        proxy_set_header X-Forwarded-Host   $host;
+        proxy_set_header X-Forwarded-Port   $server_port;
+        proxy_set_header Connection         "";
+        proxy_set_header X-Country-Code     $region;
+        proxy_http_version       1.1;
+        proxy_connect_timeout    2s;
+        proxy_send_timeout       30s;
+        proxy_read_timeout       60s;
+        proxy_redirect           off;
+
+        proxy_pass               http://backend_8003;
+    }
+
+    # A holder ends a token; the body is one JSON field.
+    location = /api/revoke_token {
+        limit_req                zone=api_token burst=10 nodelay;
+        limit_req_status         429;
+        client_max_body_size     4k;
+
+        proxy_set_header Host               $http_host;
+        proxy_set_header X-Real-IP          $remote_addr;
+        proxy_set_header X-Forwarded-For    $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto  $scheme;
+        proxy_set_header X-Forwarded-Host   $host;
+        proxy_set_header X-Forwarded-Port   $server_port;
+        proxy_set_header Connection         "";
+        proxy_http_version       1.1;
+        proxy_connect_timeout    2s;
+        proxy_send_timeout       30s;
+        proxy_read_timeout       60s;
+        proxy_redirect           off;
+
+        proxy_pass               http://backend_8000;
+    }
+
     location / {
         # Canonical upstream identity
         proxy_set_header Host               $http_host;
@@ -446,7 +561,7 @@ server {
         proxy_buffering          on;
         proxy_next_upstream      off;
 
-        client_max_body_size     200m;
+        client_max_body_size     1m;
         client_body_buffer_size  512k;
 
         proxy_redirect           off;
