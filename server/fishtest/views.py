@@ -9,13 +9,10 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import gzip
-import hashlib
 import logging
 import os
 from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any, TypedDict
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -115,12 +112,12 @@ from fishtest.http.ui_cookies import (
     read_cookie_toggle_state,
 )
 from fishtest.http.ui_pipeline import apply_http_cache
+from fishtest.nets import NetRefused, store_network
 from fishtest.run_cache import Prio
 from fishtest.schemas import (
     REPORT_LIMIT,
     RUN_VERSION,
     is_undecided,
-    net_name,
     runs_schema,
     tests_repo_input,
     valid_username,
@@ -210,7 +207,6 @@ logger = logging.getLogger(__name__)
 
 _LTC_TC_RATIO_THRESHOLD = 4
 _WORKER_NAME_PARTS = 3
-_MAX_NETWORK_SIZE_BYTES = 200_000_000
 _THROUGHPUT_NORMAL_LIMIT = 100
 _MIN_BOOK_EXITS = 100_000
 _RUN_AGE_GITHUB_API_MAX_DAYS = 30
@@ -1414,10 +1410,10 @@ def workers(request: _ViewContext) -> dict[str, Any] | Response:  # noqa: C901, 
 
 
 # === Neural Networks ===
-def upload(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C901, PLR0911, PLR0912, PLR0915
-    result = ensure_logged_in(request)
-    if isinstance(result, RedirectResponse):
-        return result
+def upload(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
+    userid = ensure_logged_in(request)
+    if isinstance(userid, RedirectResponse):
+        return userid
     base_context = {
         "upload_url": str(request.url),
         "testing_guidelines_url": "https://github.com/official-stockfish/fishtest/wiki/Creating-my-first-test",
@@ -1441,59 +1437,18 @@ def upload(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa:
         logger.exception("Error reading the network file")
         request.session.flash("Error reading the network file", "error")
         return base_context
-    if request.rundb.get_nn(filename):
-        request.session.flash(f"Network {filename} already exists", "error")
-        return base_context
-    errors = []
-    if len(network) >= _MAX_NETWORK_SIZE_BYTES:
-        errors.append("Network must be < 200MB")
-    if not net_name.is_valid(filename):
-        errors.append('Name must match "nn-[SHA256 first 12 digits].nnue"')
-    net_hash = hashlib.sha256(network).hexdigest()
-    if net_hash[:12] != filename[3:15]:
-        errors.append(f"Wrong SHA256 hash: {net_hash[:12]} Filename: {filename[3:15]}")
-    if errors:
-        for error in errors:
+    try:
+        store_network(
+            request.rundb,
+            request.actiondb,
+            userid,
+            filename,
+            network,
+        )
+    except NetRefused as refused:
+        for error in refused.errors:
             request.session.flash(error, "error")
         return base_context
-    net_file_gz = Path("/var/www/fishtest/nn") / f"{filename}.gz"
-    try:
-        with gzip.open(net_file_gz, "xb") as f:
-            f.write(network)
-    except FileExistsError:
-        logger.exception("Network %s already uploaded", filename)
-        request.session.flash(f"Network {filename} already uploaded", "error")
-        return base_context
-    except Exception:
-        net_file_gz.unlink(missing_ok=True)
-        logger.exception("Failed to write network %s", filename)
-        request.session.flash(f"Failed to write network {filename}", "error")
-        return base_context
-    try:
-        net_data = gzip.decompress(net_file_gz.read_bytes())
-    except Exception:
-        net_file_gz.unlink()
-        logger.exception("Failed to read uploaded network %s", filename)
-        request.session.flash(f"Failed to read uploaded network {filename}", "error")
-        return base_context
-
-    net_hash = hashlib.sha256(net_data).hexdigest()
-    if net_hash[:12] != filename[3:15]:
-        net_file_gz.unlink()
-        request.session.flash(f"Invalid hash for uploaded network {filename}", "error")
-        return base_context
-
-    if request.rundb.get_nn(filename):
-        request.session.flash(f"Network {filename} already exists", "error")
-        return base_context
-
-    request.rundb.upload_nn(request.authenticated_userid, filename)
-
-    request.actiondb.upload_nn(
-        username=request.authenticated_userid,
-        nn=filename,
-    )
-
     return RedirectResponse(url="/nns", status_code=302)
 
 
