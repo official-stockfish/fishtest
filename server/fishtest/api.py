@@ -145,7 +145,14 @@ class WorkerApi(GenericApi):
         token = self.request.userdb.authenticate(
             self.request_body["worker_info"]["username"],
             self.request_body["password"],
+            address=self.request.remote_addr,
         )
+        if token.get("error_code") == "throttled":
+            self.handle_error(
+                token["error"],
+                status_code=429,
+                headers={"retry-after": str(token["retry_after"])},
+            )
         if "error" in token:
             self.handle_error(token["error"], status_code=401)
 

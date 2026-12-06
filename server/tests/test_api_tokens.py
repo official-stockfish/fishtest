@@ -20,6 +20,7 @@ from fishtest.http.settings import (
     ANONYMOUS_RUN_MAX_AGE_DAYS,
     API_TOKEN_DEFAULT_LIFETIME_DAYS,
     API_TOKEN_LIFETIMES_DAYS,
+    FAILED_LOGIN_BURST,
 )
 from fishtest.userdb import API_TOKEN_SHAPE as TOKEN_RE
 from fishtest.userdb import is_api_token
@@ -755,6 +756,16 @@ class TestApiTokenProfilePage(_TokenTestCase):
                 self.assertEqual(
                     self.userdb.api_token_grant(token), (self.username, "read")
                 )
+
+    def test_wrong_passwords_count_as_failed_logins(self):
+        with patch("builtins.print"):
+            for _ in range(FAILED_LOGIN_BURST):
+                response = self.post_form("create", password="wrong")
+                self.assertIn("Invalid password!", response.text)
+            response = self.post_form("create")
+        self.assertIn("Too many failed logins from this address.", response.text)
+        self.assertIsNone(TOKEN_RE.search(response.text))
+        self.assertEqual(self.userdb.get_api_tokens(self.username), {})
 
     def test_revoke_removes_the_token(self):
         token = self.create_token()

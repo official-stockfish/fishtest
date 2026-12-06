@@ -598,7 +598,15 @@ page metadata.
 2. If the `login_remember_me` UI cookie stores an explicit opt-out, the same
    page renders the checkbox unchecked on later visits.
 3. User submits username/password to `POST /login`.
-4. `UserDb.authenticate()` validates credentials.
+4. `UserDb.authenticate()` validates credentials. An account that failed
+   `FAILED_LOGIN_BURST` times from the client's address is refused before its
+   password is compared, and the page names the minutes to wait; one more try
+   comes back each `FAILED_LOGIN_REFILL_S` seconds (`http/settings.py`). The
+   count is per account and address, in each server instance, so a client
+   elsewhere cannot lock the account or its workers out. Only an existing
+   account is counted. A wrong password on the `/user` page, where a token is
+   created or the password changed, counts the same, so a stolen session
+   gains no free guesses.
 5. On success, `remember(request, username, password=password)` sets
    `session["user"]` and `session["password_stamp"]`.
 6. Checked Remember me emits a persistent signed session cookie using the
