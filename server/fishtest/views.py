@@ -127,6 +127,7 @@ from fishtest.schemas import (
     worker_name_or_show,
 )
 from fishtest.spsa_workflow import build_spsa_form_values, format_spsa_value
+from fishtest.userdb import failed_logins
 from fishtest.util import (
     VALID_USERNAME_PATTERN,
     email_valid,
@@ -876,7 +877,11 @@ def login(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
 
         username = _form_string_value(request.POST, "username")
         password = _form_string_value(request.POST, "password")
-        token = request.userdb.authenticate(username, password)
+        token = request.userdb.authenticate(
+            username,
+            password,
+            address=request.remote_addr,
+        )
         if "error" not in token:
             if remember_me_checked:
                 remember(
@@ -1990,9 +1995,7 @@ def _apply_api_token_form(
     messages because the session cookie is signed, not encrypted.
     """
     password = _form_string_value(request.POST, "api_token_password").strip()
-    # Temporary comparison until passwords are hashed.
-    if password != user_data["password"].strip():
-        request.session.flash("Invalid password!", "error")
+    if not _confirm_password(request, user_data, password):
         return None
     action = _form_string_value(request.POST, "api_token")
     scope = _form_string_value(request.POST, "api_token_scope")
@@ -2022,6 +2025,30 @@ def _apply_api_token_form(
         request.userdb.revoke_api_token(user_data["username"], scope=scope)
         request.session.flash(f"API token revoked: {scope}")
     return None
+
+
+def _confirm_password(
+    request: _ViewContext,
+    user_data: dict[str, Any],
+    password: str,
+) -> bool:
+    """Check a password the profile page asks again, as a login counts it.
+
+    A failure counts against the account and address as a failed login does,
+    so a stolen session cookie gains no unbounded guesses at the password that
+    creates tokens and changes it.
+    """
+    username = user_data["username"]
+    retry_after = failed_logins.retry_after(username, request.remote_addr)
+    if retry_after:
+        request.session.flash(failed_logins.message(retry_after), "error")
+        return False
+    # Temporary comparison until passwords are hashed.
+    if password != user_data["password"].strip():
+        failed_logins.record(username, request.remote_addr)
+        request.session.flash("Invalid password!", "error")
+        return False
+    return True
 
 
 def _api_token_rows(
@@ -2082,9 +2109,7 @@ def user(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa: C
             new_email = _form_string_value(request.POST, "email").strip()
             tests_repo = _form_string_value(request.POST, "tests_repo").strip()
 
-            # Temporary comparison until passwords are hashed.
-            if old_password != user_data["password"].strip():
-                request.session.flash("Invalid password!", "error")
+            if not _confirm_password(request, user_data, old_password):
                 return home(request)
 
             if len(new_password) > 0:

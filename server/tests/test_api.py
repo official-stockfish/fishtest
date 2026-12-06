@@ -14,9 +14,15 @@ from datetime import UTC, datetime
 import test_support
 
 from fishtest.http.boundary import api_token_rate_limit
-from fishtest.http.settings import API_BODY_MAX_BYTES, API_PGN_BODY_MAX_BYTES
+from fishtest.http.settings import (
+    API_BODY_MAX_BYTES,
+    API_PGN_BODY_MAX_BYTES,
+    FAILED_LOGIN_BURST,
+    FAILED_LOGIN_REFILL_S,
+)
 from fishtest.run_cache import Prio
 from fishtest.schemas import REPORT_LIMIT
+from fishtest.userdb import failed_logins
 
 try:
     from fishtest.api import ACTIONS_BODY_MAX, WORKER_VERSION
@@ -115,8 +121,9 @@ class TestHttpApi(unittest.TestCase):
         )
 
     def setUp(self):
-        # The class shares its clients, so no test inherits another's spent
-        # requests.
+        # The class shares its clients, so no test inherits another's failed logins
+        # or spent requests.
+        failed_logins.clear()
         api_token_rate_limit.clear()
         self._reset_runs()
 
@@ -387,6 +394,21 @@ class TestHttpApi(unittest.TestCase):
             headers={"content-type": "application/json"},
         )
         self.assertEqual(response.status_code, 413)
+
+    def test_failed_passwords_stop_the_address(self):
+        for _ in range(FAILED_LOGIN_BURST):
+            response = self.client.post(
+                "/api/request_version",
+                json=self._payload(password="wrong password"),
+            )
+            self.assertEqual(response.status_code, 401)
+        response = self.client.post(
+            "/api/request_version",
+            json=self._payload(password=self.password),
+        )
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.headers["retry-after"], str(FAILED_LOGIN_REFILL_S))
+        self.assertIn("Too many failed logins", response.json()["error"])
 
     def test_a_refused_request_repeats_no_password(self):
         secret = "a-password-that-must-stay-out-of-logs"

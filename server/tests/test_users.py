@@ -1,6 +1,7 @@
 # ruff: noqa: ANN201, ANN206, B904, D100, D101, D102, E501, EM102, INP001, PLC0415, PT009, S105, TRY003
 """Test auth, session, and shared user-facing smoke routes."""
 
+import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -9,10 +10,13 @@ from ui_user_test_case import UiUserTestCase
 from valgebra import ValidationError
 
 from fishtest.http.settings import (
+    FAILED_LOGIN_BURST,
+    FAILED_LOGIN_REFILL_S,
     SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
     UI_FORM_BODY_MAX_BYTES,
     UI_STATE_COOKIE_MAX_AGE_SECONDS,
 )
+from fishtest.userdb import FailedLogins
 from fishtest.util import PASSWORD_MAX_LENGTH
 
 
@@ -587,3 +591,92 @@ class TestUsers(UiUserTestCase):
         self._check_auth_with_flag(
             "pending", "Your account is pending approval.", "pending"
         )
+
+    def fail_logins(self, address, count=FAILED_LOGIN_BURST):
+        for _ in range(count):
+            token = self.rundb.userdb.authenticate(
+                self.username, "wrong-test-password", address=address
+            )
+            self.assertEqual(token["error_code"], "invalid_credentials")
+
+    def test_failed_logins_stop_the_address_not_the_account(self):
+        with patch("builtins.print") as printed:
+            self.fail_logins("203.0.113.1")
+        printed.assert_any_call(
+            f"Login throttled: '{self.username}' from 203.0.113.1", flush=True
+        )
+        token = self.rundb.userdb.authenticate(
+            self.username, self.password, address="203.0.113.1"
+        )
+        self.assertEqual(token["error_code"], "throttled")
+        self.assertEqual(token["retry_after"], FAILED_LOGIN_REFILL_S)
+        for address in ("203.0.113.2", None):
+            with self.subTest(address=address):
+                token = self.rundb.userdb.authenticate(
+                    self.username, self.password, address=address
+                )
+                self.assertTrue(token["authenticated"])
+
+    def test_a_correct_password_spends_nothing(self):
+        for _ in range(2 * FAILED_LOGIN_BURST):
+            token = self.rundb.userdb.authenticate(
+                self.username, self.password, address="203.0.113.3"
+            )
+            self.assertTrue(token["authenticated"])
+
+    def test_an_unknown_user_is_not_counted(self):
+        from fishtest.userdb import failed_logins
+
+        for _ in range(FAILED_LOGIN_BURST + 1):
+            token = self.rundb.userdb.authenticate(
+                "MissingTestUser", "x", address="203.0.113.4"
+            )
+            self.assertEqual(token["error_code"], "invalid_credentials")
+        self.assertEqual(failed_logins.retry_after("MissingTestUser", "203.0.113.4"), 0)
+
+    def test_login_page_names_the_wait(self):
+        response = self.client.get("/login")
+        csrf = test_support.extract_csrf_token(response.text)
+        for _ in range(FAILED_LOGIN_BURST + 1):
+            response = self.client.post(
+                "/login",
+                data={
+                    "username": self.username,
+                    "password": "wrong-test-password",
+                    "csrf_token": csrf,
+                },
+                follow_redirects=False,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "Too many failed logins from this address. Try again in 5 minutes.",
+            response.text,
+        )
+
+
+class TestFailedLogins(unittest.TestCase):
+    def setUp(self):
+        self.now = 0.0
+        self.logins = FailedLogins(3, 60, max_pairs=4, clock=lambda: self.now)
+
+    def test_a_failure_comes_back_after_the_refill(self):
+        for left in (False, False, True):
+            self.assertEqual(self.logins.record("u", "a"), left)
+        self.assertEqual(self.logins.retry_after("u", "a"), 60)
+        self.now = 30.0
+        self.assertEqual(self.logins.retry_after("u", "a"), 30)
+        self.now = 60.0
+        self.assertEqual(self.logins.retry_after("u", "a"), 0)
+
+    def test_each_pair_has_its_own_bucket(self):
+        for _ in range(3):
+            self.logins.record("u", "a")
+        self.assertEqual(self.logins.retry_after("u", "b"), 0)
+        self.assertEqual(self.logins.retry_after("v", "a"), 0)
+
+    def test_the_oldest_pair_goes_first(self):
+        for _ in range(3):
+            self.logins.record("u", "a")
+        for address in ("b", "c", "d", "e"):
+            self.logins.record("u", address)
+        self.assertEqual(self.logins.retry_after("u", "a"), 0)

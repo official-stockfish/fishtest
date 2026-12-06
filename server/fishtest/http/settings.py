@@ -67,6 +67,13 @@ API_TOKEN_BURST: int = 20
 API_BODY_MAX_BYTES: int = 1024 * 1024
 API_PGN_BODY_MAX_BYTES: int = 16 * 1024 * 1024
 
+# Failed password checks of one account from one client address, per server
+# instance: the burst, and the seconds each takes to come back. Past the burst a
+# login or worker request is refused before its password is compared.
+# Details: docs/ui-reference.md (section: "Login flow").
+FAILED_LOGIN_BURST: int = 20
+FAILED_LOGIN_REFILL_S: int = 300
+
 # Template and UI view defaults.
 WORKERS_PAGE_SIZE: int = 25
 WORKERS_MAX_ALL: int = 5000

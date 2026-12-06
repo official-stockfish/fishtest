@@ -43,6 +43,9 @@ checks them.
 - Wrong credentials: HTTP 401,
   `{"error": "/api/<endpoint>: Invalid username or password.", "duration": N}`.
   A blocked or pending account gets a message naming its state.
+- An account that failed `FAILED_LOGIN_BURST` times from the client's address:
+  HTTP 429 with `Retry-After`, before the password is compared; the count is
+  the one the login page keeps (see the UI reference, "Login flow").
 - A body that is not JSON: HTTP 400.
 
 ## Protocol lifecycle

@@ -1,7 +1,10 @@
 import hashlib
+import math
 import re
 import secrets
 import string
+import threading
+import time
 import zlib
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
@@ -12,11 +15,80 @@ from valgebra import ValidationError
 import fishtest.github_api as gh
 from fishtest.constants import API_TOKEN_SCOPES
 from fishtest.http.cookie_session import session_matches_password
+from fishtest.http.settings import FAILED_LOGIN_BURST, FAILED_LOGIN_REFILL_S
 from fishtest.lru_cache import lru_cache
 from fishtest.schemas import api_token_schema, user_schema
 from fishtest.schemas import tests_repo as tests_repo_schema
 
 DEFAULT_MACHINE_LIMIT = 16
+
+
+class FailedLogins:
+    """Count the failed password checks of each account from each address.
+
+    A bucket per account and client address holds `burst` failures and gets one
+    back every `refill_s` seconds. Keying on the address too means no one can
+    lock an account's workers out from elsewhere. The counts live in the process,
+    so each server instance keeps its own, and only the newest `max_pairs`
+    pairs are kept.
+    """
+
+    def __init__(
+        self,
+        burst,
+        refill_s,
+        *,
+        max_pairs=100_000,
+        clock=time.monotonic,
+    ):
+        self._burst = float(burst)
+        self._refill_s = refill_s
+        self._max_pairs = max_pairs
+        self._clock = clock
+        self._lock = threading.Lock()
+        # (username, address) -> (failures left, time of the last count)
+        self._pairs = {}
+
+    def _left(self, pair, now):
+        left, last = self._pairs.get(pair, (self._burst, now))
+        return min(self._burst, left + (now - last) / self._refill_s)
+
+    def retry_after(self, username, address):
+        """Return 0, or the seconds until the pair may try a password again."""
+        with self._lock:
+            left = self._left((username, address), self._clock())
+        return 0.0 if left >= 1 else (1 - left) * self._refill_s
+
+    def record(self, username, address):
+        """Count a failure, and report whether it was the last one left."""
+        with self._lock:
+            now = self._clock()
+            pair = (username, address)
+            left = self._left(pair, now) - 1
+            # Reinserted, so the oldest pair comes first and goes first.
+            self._pairs.pop(pair, None)
+            self._pairs[pair] = (left, now)
+            while len(self._pairs) > self._max_pairs:
+                del self._pairs[next(iter(self._pairs))]
+        if left < 1:
+            print(f"Login throttled: '{username}' from {address}", flush=True)
+        return left < 1
+
+    @staticmethod
+    def message(retry_after):
+        """Name the wait a refused attempt must make, in minutes."""
+        return (
+            "Too many failed logins from this address. Try again in "
+            f"{math.ceil(retry_after / 60)} minutes."
+        )
+
+    def clear(self):
+        """Forget every count."""
+        with self._lock:
+            self._pairs.clear()
+
+
+failed_logins = FailedLogins(FAILED_LOGIN_BURST, FAILED_LOGIN_REFILL_S)
 
 # 43 base62 characters, 256 random bits, then their CRC-32 in 6 base62
 # characters. The checksum tells a token from a typo or from junk without a
@@ -107,7 +179,14 @@ class UserDb:
     def find_by_email(self, email):
         return self.users.find_one({"email": email})
 
-    def authenticate(self, username, password):
+    def authenticate(self, username, password, address=None):
+        """Check a password, or return an error for the user and its code.
+
+        With the client's `address`, an account that failed `FAILED_LOGIN_BURST`
+        times from it is refused before the password is compared, so a guess
+        past the burst teaches nothing.
+        """
+
         def fail(*, user_message: str, code: str, log_message: str | None = None):
             print(log_message or user_message, flush=True)
             return {"error": user_message, "error_code": code}
@@ -121,7 +200,18 @@ class UserDb:
                 log_message=f"Login failed (unknown user): '{username}'",
             )
 
+        if address is not None:
+            retry_after = failed_logins.retry_after(username, address)
+            if retry_after:
+                return {
+                    "error": failed_logins.message(retry_after),
+                    "error_code": "throttled",
+                    "retry_after": math.ceil(retry_after),
+                }
+
         if user.get("password") != password:
+            if address is not None:
+                failed_logins.record(username, address)
             return fail(
                 user_message="Invalid username or password.",
                 code="invalid_credentials",

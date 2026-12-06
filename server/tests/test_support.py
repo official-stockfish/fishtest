@@ -201,6 +201,9 @@ def make_test_client(*, rundb: Any, include_api: bool, include_views: bool):
         from fishtest.http.boundary import api_token_rate_limit
 
         api_token_rate_limit.clear()
+    from fishtest.userdb import failed_logins
+
+    failed_logins.clear()
     # A block a test wrote to the database stays cached for up to 2 s; each
     # client starts from the database, so no test inherits another's block.
     forget_blocked_users(rundb.userdb)
