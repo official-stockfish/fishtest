@@ -25,6 +25,7 @@ from fishtest.constants import API_TOKEN_SCOPES
 from fishtest.http import boundary
 from fishtest.http.boundary import ApiRequestShim, get_request_shim
 from fishtest.http.settings import ANONYMOUS_RUN_MAX_AGE_DAYS, API_PGN_BODY_MAX_BYTES
+from fishtest.nets import NETWORK_SIZE_MAX, NetRefused, store_network
 from fishtest.schemas import (
     ACTION_MESSAGE_SIZE,
     REPORT_LIMIT,
@@ -572,6 +573,21 @@ class UserApi(GenericApi):
         self.request.userdb.revoke_presented_api_token(body["token"])
         return {}
 
+    def upload_net(self, username, network):
+        # Only a token admits an upload: a session cookie, which a browser sends
+        # on its own to any site's form, would let another site upload for it.
+        try:
+            store_network(
+                self.request.rundb,
+                self.request.actiondb,
+                username,
+                self.request.matchdict["name"],
+                network,
+            )
+        except NetRefused as refused:
+            self.refuse("; ".join(refused.errors), status_code=refused.status_code)
+        return {"name": self.request.matchdict["name"]}
+
     def actions(self):
         # The body is a MongoDB filter rather than a document, so it is checked
         # against what a filter may say before the database is handed it: an
@@ -927,6 +943,32 @@ async def api_finished_runs(request: Request, response: Response):
 async def api_revoke_token(request: Request):
     api = UserApi(await get_request_shim(request))
     return await run_in_threadpool(api.revoke_token)
+
+
+async def _read_network(api, request):
+    """Read the body of a net upload, refusing it once it reaches the limit."""
+    too_large = "Network must be < 200MB"
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) >= NETWORK_SIZE_MAX:
+        api.refuse(too_large, status_code=413)
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size >= NETWORK_SIZE_MAX:
+            api.refuse(too_large, status_code=413)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@router.post("/api/upload_net/{name}")
+async def api_upload_net(name: str, request: Request):
+    # The token is checked before the body is read, so a refused upload is never
+    # held in memory.
+    api = UserApi(ApiRequestShim(request, matchdict={"name": name}))
+    username = await run_in_threadpool(api.require_api_token, "write")
+    network = await _read_network(api, request)
+    result = await run_in_threadpool(api.upload_net, username, network)
+    return JSONResponse(result, status_code=201, headers=api.request.response.headers)
 
 
 @router.post("/api/actions")

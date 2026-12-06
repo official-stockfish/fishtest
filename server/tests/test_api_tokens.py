@@ -1,9 +1,13 @@
 # ruff: noqa: ANN201, D100, D101, D102
 import base64
+import gzip
+import hashlib
 import string
+import tempfile
 import unittest
 import zlib
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -12,6 +16,7 @@ from bson.objectid import ObjectId
 from fastapi import HTTPException
 from ui_user_test_case import UiUserTestCase
 
+from fishtest import nets
 from fishtest.api import UserApi
 from fishtest.constants import API_TOKEN_SCOPES
 from fishtest.http.boundary import ApiTokenRateLimit
@@ -633,6 +638,117 @@ class TestApiTokenRevocationByHolder(_TokenTestCase):
     def test_long_body_is_refused(self):
         response = self.revoke(b'{"token": "' + b"a" * 1024 + b'"}')
         self.assertEqual(response.status_code, 413)
+
+
+class TestApiTokenNetUpload(_TokenTestCase):
+    username = "TestTokenNetUser"
+
+    def setUp(self):
+        super().setUp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.nets_dir = Path(directory.name)
+        patcher = patch.object(nets, "NETS_DIR", self.nets_dir)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        self.rundb.nndb.delete_many({})
+        self.rundb.actiondb.actions.delete_many({"username": self.username})
+        super().tearDown()
+
+    def net(self, content=b"a net"):
+        return f"nn-{hashlib.sha256(content).hexdigest()[:12]}.nnue", content
+
+    def upload(self, name, content, headers):
+        return self.client.post(
+            f"/api/upload_net/{name}",
+            content=content,
+            headers={"Content-Type": "application/octet-stream", **headers},
+        )
+
+    def test_write_token_uploads_a_net(self):
+        name, content = self.net()
+        token = self.create_token(scope="write")
+        response = self.upload(name, content, self.bearer(token))
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json(), {"name": name})
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        stored = self.nets_dir / f"{name}.gz"
+        self.assertEqual(gzip.decompress(stored.read_bytes()), content)
+        self.assertEqual(self.rundb.get_nn(name)["user"], self.username)
+
+    def test_admin_token_uploads_a_net(self):
+        self.set_approver(self.username, approver=True)
+        name, content = self.net()
+        token = self.create_token(scope="admin")
+        response = self.upload(name, content, self.bearer(token))
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.rundb.get_nn(name)["user"], self.username)
+
+    def test_read_token_uploads_nothing(self):
+        name, content = self.net()
+        response = self.upload(name, content, self.bearer(self.create_token()))
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.headers["www-authenticate"],
+            'Bearer error="insufficient_scope", scope="write"',
+        )
+        self.assertIsNone(self.rundb.get_nn(name))
+        self.assertEqual(list(self.nets_dir.iterdir()), [])
+
+    def test_session_uploads_nothing(self):
+        self._login_user()
+        name, content = self.net()
+        response = self.upload(name, content, {})
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.headers["www-authenticate"], "Bearer")
+        self.assertIsNone(self.rundb.get_nn(name))
+
+    def test_refused_token_uploads_nothing(self):
+        name, content = self.net()
+        for value in ("junk", "fst_" + "A" * 49):
+            with self.subTest(token=value):
+                response = self.upload(name, content, self.bearer(value))
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(
+                    response.headers["www-authenticate"],
+                    'Bearer error="invalid_token"',
+                )
+        self.assertIsNone(self.rundb.get_nn(name))
+
+    def test_a_refused_net_answers_its_status(self):
+        headers = self.bearer(self.create_token(scope="write"))
+        name, content = self.net()
+        response = self.upload("nn-0123456789ab.nnue", content, headers)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Wrong SHA256 hash", response.json()["error"])
+        self.assertEqual(self.upload(name, content, headers).status_code, 201)
+        response = self.upload(name, content, headers)
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("already exists", response.json()["error"])
+
+    def test_a_net_at_the_size_limit_is_refused_unread(self):
+        headers = self.bearer(self.create_token(scope="write"))
+        name, content = self.net(b"x" * 8)
+        with patch("fishtest.api.NETWORK_SIZE_MAX", len(content)):
+            response = self.upload(name, content, headers)
+        self.assertEqual(response.status_code, 413)
+        self.assertIsNone(self.rundb.get_nn(name))
+        self.assertEqual(list(self.nets_dir.iterdir()), [])
+
+    def test_an_upload_spends_the_rate_limit(self):
+        headers = self.bearer(self.create_token(scope="write"))
+        name, content = self.net()
+        with patch(
+            "fishtest.http.boundary.api_token_rate_limit",
+            ApiTokenRateLimit(1.0, 1, clock=lambda: 0.0),
+        ):
+            self.assertEqual(self.upload(name, content, headers).status_code, 201)
+            other, other_content = self.net(b"another net")
+            response = self.upload(other, other_content, headers)
+        self.assertEqual(response.status_code, 429)
+        self.assertIsNone(self.rundb.get_nn(other))
 
 
 class TestApiTokenProfilePage(_TokenTestCase):

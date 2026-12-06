@@ -3,9 +3,9 @@
 PASSWORD_MAX_LENGTH = 72
 
 # What an API token allows, lowest first: `read`, the API requests that need a
-# login; `write`, the requests that change data; `admin`, the requests that
-# need an approver. A scope allows what every scope before it allows. A token
-# has one scope; a user holds at most one token of each.
+# login; `write`, the requests that change data, such as a net upload; `admin`,
+# the requests that need an approver. A scope allows what every scope before it
+# allows. A token has one scope; a user holds at most one token of each.
 API_TOKEN_SCOPES = ("read", "write", "admin")
 VALID_USERNAME_PATTERN = "[A-Za-z0-9]{2,}"
 
