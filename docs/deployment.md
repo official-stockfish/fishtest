@@ -107,9 +107,25 @@ sudo journalctl -u fishtest@8000 # useful flags: -f, --since, --until, --no-page
 File: `/etc/systemd/system/fishtest@.service`
 
 Copy the following file as-is. Replace `USER_NAME` with the actual user,
-`SERVER_NAME` with the actual domain, `OPTIONAL_NN_URL` with one of
-the values below, and `CHANGE_ME` with the production cookie signing
-secret and the reCAPTCHA secret.
+`SERVER_NAME` with the actual domain, and `OPTIONAL_NN_URL` with one of
+the values below. The secrets go in a file only root reads, not in the unit:
+`systemctl cat` and the unit file itself show every `Environment=` line to any
+local user, and the cookie signing secret forges any session, an approver's
+included. systemd reads the file as root before the service starts:
+
+```bash
+sudo install -d -m 700 /etc/fishtest
+sudo install -m 600 /dev/null /etc/fishtest/secrets.env
+sudoedit /etc/fishtest/secrets.env
+```
+
+```ini
+FISHTEST_AUTHENTICATION_SECRET=CHANGE_ME
+FISHTEST_CAPTCHA_SECRET=CHANGE_ME
+```
+
+Replace each `CHANGE_ME` with the production cookie signing secret and the
+reCAPTCHA secret.
 
 `OPTIONAL_NN_URL` -- base URL workers use to download neural networks:
 
@@ -141,10 +157,10 @@ Type=simple
 Environment="UVICORN_WORKERS=1"
 Environment="FISHTEST_URL=https://SERVER_NAME"
 Environment="FISHTEST_NN_URL=OPTIONAL_NN_URL"
-# Cookie-session signing secret (required in production).
+# The cookie signing secret (required in production) and the reCAPTCHA secret,
+# in a file only root reads.
 # Development-only insecure fallback requires explicit opt-in: Environment="FISHTEST_INSECURE_DEV=1"
-Environment="FISHTEST_AUTHENTICATION_SECRET=CHANGE_ME"
-Environment="FISHTEST_CAPTCHA_SECRET=CHANGE_ME"
+EnvironmentFile=/etc/fishtest/secrets.env
 
 # Port of *this* instance
 Environment="FISHTEST_PORT=%i"
