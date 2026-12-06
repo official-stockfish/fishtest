@@ -1,11 +1,17 @@
 """Test neural-network upload and storage behavior."""
 
+import gzip
+import hashlib
+import tempfile
 import unittest
 from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import patch
 
 import test_support
 from valgebra import ValidationError
 
+from fishtest import nets
 from fishtest.http.settings import (
     HTMX_INPUT_CHANGED_DELAY_MS,
     UI_STATE_COOKIE_MAX_AGE_SECONDS,
@@ -369,3 +375,73 @@ class TestNNViews(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("network_name=nn-h16%2Fspace+name", response.text)
         self.assertIn("user=H16+User%2FQA", response.text)
+
+
+class TestStoreNetwork(unittest.TestCase):
+    """The checks and the storage the upload page and the API share."""
+
+    def setUp(self):
+        self.rundb = test_support.get_rundb()
+        self.actiondb = self.rundb.actiondb
+        self.user = "TestStoreNetworkUser"
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.nets_dir = Path(directory.name)
+        patcher = patch.object(nets, "NETS_DIR", self.nets_dir)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        self.rundb.nndb.delete_many({})
+        self.actiondb.actions.delete_many({"username": self.user})
+
+    def net(self, content=b"a net"):
+        return f"nn-{hashlib.sha256(content).hexdigest()[:12]}.nnue", content
+
+    def store(self, name, content):
+        nets.store_network(self.rundb, self.actiondb, self.user, name, content)
+
+    def refusal(self, name, content):
+        with self.assertRaises(nets.NetRefused) as refused:
+            self.store(name, content)
+        return refused.exception
+
+    def test_a_net_is_stored_compressed_and_recorded(self):
+        name, content = self.net()
+        self.store(name, content)
+        stored = self.nets_dir / f"{name}.gz"
+        self.assertEqual(gzip.decompress(stored.read_bytes()), content)
+        self.assertEqual(self.rundb.get_nn(name)["user"], self.user)
+        action = self.actiondb.actions.find_one({"username": self.user})
+        self.assertEqual((action["action"], action["nn"]), ("upload_nn", name))
+
+    def test_a_name_the_database_holds_is_refused(self):
+        name, content = self.net()
+        self.store(name, content)
+        (self.nets_dir / f"{name}.gz").unlink()
+        refused = self.refusal(name, content)
+        self.assertEqual(refused.status_code, 409)
+        self.assertEqual(refused.errors, [f"Network {name} already exists"])
+
+    def test_a_file_that_exists_is_refused(self):
+        name, content = self.net()
+        (self.nets_dir / f"{name}.gz").write_bytes(b"")
+        with self.assertLogs("fishtest.nets", "ERROR"):
+            self.assertEqual(self.refusal(name, content).status_code, 409)
+        self.assertIsNone(self.rundb.get_nn(name))
+
+    def test_a_name_or_hash_that_does_not_match_is_refused(self):
+        name, content = self.net()
+        for bad_name in ("nn-0123456789ab.nnue", name.replace(".nnue", ".bin")):
+            with self.subTest(name=bad_name):
+                refused = self.refusal(bad_name, content)
+                self.assertEqual(refused.status_code, 400)
+        self.assertEqual(list(self.nets_dir.iterdir()), [])
+        self.assertIsNone(self.rundb.get_nn(name))
+
+    def test_a_net_at_the_size_limit_is_refused(self):
+        name, content = self.net(b"x" * 8)
+        with patch.object(nets, "NETWORK_SIZE_MAX", len(content)):
+            refused = self.refusal(name, content)
+        self.assertEqual(refused.status_code, 413)
+        self.assertEqual(refused.errors, ["Network must be < 200MB"])
