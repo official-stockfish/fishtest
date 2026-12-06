@@ -158,6 +158,9 @@ Every other worker endpoint validates the whole body against `api_schema`:
 With a `task_id`, the request's `worker_info.unique_key` and
 `worker_info.username` must equal the task's.
 
+A refused body's error names each failing field and what it expects, and
+repeats every value but the password.
+
 `worker_info`:
 
 | Key | Content |
