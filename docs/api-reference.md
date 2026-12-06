@@ -325,6 +325,7 @@ password change, counts as no login. An answer that needed a login also carries
 | `GET /api/run_pgns/{id}` | Served |
 | `GET /api/rate_limit` | Served |
 | `POST /api/revoke_token` | Served |
+| `POST /api/upload_net/{name}` | HTTP 401: it takes an API token only |
 
 A run is recent when its ID was created within the last
 `ANONYMOUS_RUN_MAX_AGE_DAYS` days (`http/settings.py`). The age comes from the
@@ -346,7 +347,7 @@ curl -H "Authorization: Bearer $FISHTEST_TOKEN" \
   | Scope | Allows |
   |---|---|
   | `read` | the requests in this section that need a login |
-  | `write` | the requests that change data |
+  | `write` | the requests that change data, such as [`POST /api/upload_net/{name}`](#post-apiupload_netname) |
   | `admin` | the requests that need an approver |
 
 - A token on a request that needs a higher scope returns HTTP 403 with
@@ -508,6 +509,30 @@ log names the owner of a token that ended.
 ```bash
 curl -X POST -H "Content-Type: application/json" \
   -d '{"token": "fst_..."}' https://tests.stockfishchess.org/api/revoke_token
+```
+
+### POST /api/upload_net/{name}
+
+Uploads a net with an API token of the `write` scope. A session does not
+admit the request, so no other site's form can upload for a logged-in user.
+The body is the net itself, shorter than `NETWORK_SIZE_MAX` bytes (`nets.py`).
+`name` is `nn-`, the first 12 hexadecimal digits of the net's SHA-256, and
+`.nnue`. The server checks and stores the net as the `/upload` page does, and
+answers `{"name": NAME}` with HTTP 201.
+
+| Request | Answer |
+|---|---|
+| No token, or one the server refuses | `401`, before the body is read |
+| A token of the `read` scope | `403`, `insufficient_scope`, before the body is read |
+| A body of `NETWORK_SIZE_MAX` bytes or more | `413`, nothing stored |
+| A name that is not of that form, or a hash that does not match it | `400`, nothing stored |
+| A name the server already holds | `409` |
+
+```bash
+curl --data-binary @nn-0123456789ab.nnue \
+  -H "Authorization: Bearer $FISHTEST_TOKEN" \
+  -H "Content-Type: application/octet-stream" \
+  https://tests.stockfishchess.org/api/upload_net/nn-0123456789ab.nnue
 ```
 
 ## Validation

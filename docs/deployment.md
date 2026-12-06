@@ -55,7 +55,7 @@ too.
 | Instance | Port | Responsibilities |
 |----------|------|------------------|
 | Primary | 8000 | Scheduler, GitHub master SHA refresh, aggregated data, cache flush; the worker API except PGN uploads; the run actions (`/tests/run`, `modify`, `stop`, `approve`, `purge`, `delete`); every other `/api/` and `/tests/` path |
-| Secondary | 8001 | The `/tests` homepage and every path no other backend takes |
+| Secondary | 8001 | The `/tests` homepage, net uploads (`/upload`, `/api/upload_net/`), and every path no other backend takes |
 | Secondary | 8002 | `/api/actions`, `/api/active_runs`, `/api/calc_elo`; the `/api/nn/`, `/api/pgn/` and `/api/run_pgns/` downloads; `/tests/finished`, `/tests/machines`, `/tests/user`; `/contributors` |
 | Secondary | 8003 | PGN uploads (`/api/upload_pgn`) -- 3 Uvicorn workers (production override) |
 
@@ -360,6 +360,7 @@ map $uri $backends {
     ~^/api/(actions|active_runs|calc_elo)  backend_8002;
     ~^/api/(nn|pgn|run_pgns)/              backend_8002;
     ~^/api/upload_pgn                      backend_8003;
+    ~^/api/upload_net/                     backend_8001;
     ~^/tests/(finished|machines|user)      backend_8002;
     ~^/(actions(?:/|$)|contributors(?:/|$))  backend_8002;
     ~^/(api|tests)/                        backend_8000;
