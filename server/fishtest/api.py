@@ -25,7 +25,7 @@ from fishtest.constants import API_TOKEN_SCOPES
 from fishtest.http import boundary
 from fishtest.http.boundary import ApiRequestShim, get_request_shim
 from fishtest.http.settings import ANONYMOUS_RUN_MAX_AGE_DAYS, API_PGN_BODY_MAX_BYTES
-from fishtest.nets import NETWORK_SIZE_MAX, NetRefused, store_network
+from fishtest.nets import NETWORK_SIZE_MAX, NetRefused, store_network, upload_slot
 from fishtest.schemas import (
     ACTION_MESSAGE_SIZE,
     REPORT_LIMIT,
@@ -966,8 +966,13 @@ async def api_upload_net(name: str, request: Request):
     # held in memory.
     api = UserApi(ApiRequestShim(request, matchdict={"name": name}))
     username = await run_in_threadpool(api.require_api_token, "write")
-    network = await _read_network(api, request)
-    result = await run_in_threadpool(api.upload_net, username, network)
+    try:
+        with upload_slot():
+            network = await _read_network(api, request)
+            result = await run_in_threadpool(api.upload_net, username, network)
+    except NetRefused as refused:
+        # The slot's refusal: the body was not read.
+        api.refuse("; ".join(refused.errors), status_code=refused.status_code)
     return JSONResponse(result, status_code=201, headers=api.request.response.headers)
 
 

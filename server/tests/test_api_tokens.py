@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import string
 import tempfile
+import threading
 import unittest
 import zlib
 from datetime import UTC, datetime, timedelta
@@ -685,6 +686,16 @@ class TestApiTokenNetUpload(_TokenTestCase):
         response = self.upload(name, content, self.bearer(token))
         self.assertEqual(response.status_code, 201)
         self.assertEqual(self.rundb.get_nn(name)["user"], self.username)
+
+    def test_an_upload_past_the_instances_slots_is_refused_unread(self):
+        name, content = self.net()
+        token = self.create_token(scope="write")
+        with patch.object(nets, "_upload_slots", threading.BoundedSemaphore(1)):
+            nets._upload_slots.acquire()
+            response = self.upload(name, content, self.bearer(token))
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("storing other nets", response.json()["error"])
+        self.assertIsNone(self.rundb.get_nn(name))
 
     def test_read_token_uploads_nothing(self):
         name, content = self.net()

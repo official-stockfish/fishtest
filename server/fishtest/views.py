@@ -112,7 +112,7 @@ from fishtest.http.ui_cookies import (
     read_cookie_toggle_state,
 )
 from fishtest.http.ui_pipeline import apply_http_cache
-from fishtest.nets import NetRefused, store_network
+from fishtest.nets import NetRefused, store_network, upload_slot
 from fishtest.run_cache import Prio
 from fishtest.schemas import (
     REPORT_LIMIT,
@@ -1423,6 +1423,22 @@ def upload(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
 
     if request.method != "POST":
         return base_context
+    try:
+        with upload_slot():
+            return _receive_net(request, userid, base_context)
+    except NetRefused as refused:
+        # The slot's refusal: the net was not read.
+        for error in refused.errors:
+            request.session.flash(error, "error")
+        return base_context
+
+
+def _receive_net(
+    request: _ViewContext,
+    userid: str,
+    base_context: dict[str, Any],
+) -> dict[str, Any] | RedirectResponse:
+    """Read the posted net and store it, flashing each reason it is refused."""
     try:
         filename = request.POST["network"].filename
         input_file = request.POST["network"].file

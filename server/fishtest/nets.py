@@ -5,6 +5,10 @@ from __future__ import annotations
 import gzip
 import hashlib
 import logging
+import shutil
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,6 +26,20 @@ NETWORK_SIZE_MAX = 200_000_000
 # Where nginx serves the stored nets from, each gzip-compressed.
 NETS_DIR = Path("/var/www/fishtest/nn")
 
+# The nets one user may upload in 24 hours. On a copy of the production
+# database, 53 of the 1367 days a user uploaded passed 10; the busiest, 38.
+NETS_PER_DAY_MAX = 10
+
+# The free space the disk of NETS_DIR keeps: an upload that would leave less
+# is refused, so no number of users can fill the disk.
+NETS_DISK_FREE_MIN = 20 * 1024**3
+
+# The net uploads one instance takes at once: each holds its net in memory, up
+# to NETWORK_SIZE_MAX, while it is read, hashed and written, and a refused one
+# costs as much as a stored one.
+NET_UPLOADS_AT_ONCE = 2
+_upload_slots = threading.BoundedSemaphore(NET_UPLOADS_AT_ONCE)
+
 
 class NetRefused(Exception):
     """An upload that stored nothing: its reasons, and the HTTP status they map to."""
@@ -31,6 +49,19 @@ class NetRefused(Exception):
         super().__init__("; ".join(errors))
         self.errors = errors
         self.status_code = status_code
+
+
+@contextmanager
+def upload_slot():
+    """Hold one of the instance's upload slots, or raise NetRefused with 503."""
+    if not _upload_slots.acquire(blocking=False):
+        raise NetRefused(
+            ["The server is storing other nets: try again in a minute"], 503
+        )
+    try:
+        yield
+    finally:
+        _upload_slots.release()
 
 
 def store_network(
@@ -44,7 +75,9 @@ def store_network(
 
     The name holds the first 12 digits of the net's SHA-256, which is checked
     before the net is written and again on the written file. A name the database
-    already holds is refused, and so is a file that exists.
+    already holds is refused, and so is a file that exists. A user who uploaded
+    NETS_PER_DAY_MAX nets in the last 24 hours is refused with 429, and a net
+    that would leave the disk less than NETS_DISK_FREE_MIN free with 507.
     """
     if rundb.get_nn(filename):
         raise NetRefused([f"Network {filename} already exists"], 409)
@@ -59,6 +92,23 @@ def store_network(
         errors.append(f"Wrong SHA256 hash: {net_hash[:12]} Filename: {filename[3:15]}")
     if errors:
         raise NetRefused(errors, 413 if too_large else 400)
+    recent = actiondb.actions.count_documents(
+        {
+            "username": username,
+            "action": "upload_nn",
+            "time": {"$gte": time.time() - 24 * 3600},
+        },
+    )
+    if recent >= NETS_PER_DAY_MAX:
+        raise NetRefused(
+            [f"A user can upload at most {NETS_PER_DAY_MAX} nets in 24 hours"],
+            429,
+        )
+    if shutil.disk_usage(NETS_DIR).free - len(network) < NETS_DISK_FREE_MIN:
+        logger.error(
+            "Net %s refused: the disk of %s is nearly full", filename, NETS_DIR
+        )
+        raise NetRefused(["The server has no room for more nets now"], 507)
     net_file_gz = NETS_DIR / f"{filename}.gz"
     try:
         with gzip.open(net_file_gz, "xb") as f:

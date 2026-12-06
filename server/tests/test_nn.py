@@ -2,7 +2,9 @@
 
 import gzip
 import hashlib
+import shutil
 import tempfile
+import time
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -405,6 +407,60 @@ class TestStoreNetwork(unittest.TestCase):
         with self.assertRaises(nets.NetRefused) as refused:
             self.store(name, content)
         return refused.exception
+
+    def uploaded(self, count, hours_ago):
+        stamp = time.time() - hours_ago * 3600
+        self.actiondb.actions.insert_many(
+            [
+                {
+                    "action": "upload_nn",
+                    "username": self.user,
+                    "nn": f"n{i}",
+                    "time": stamp,
+                }
+                for i in range(count)
+            ]
+        )
+
+    def test_a_user_at_the_daily_bound_is_refused(self):
+        self.uploaded(nets.NETS_PER_DAY_MAX, hours_ago=23)
+        name, content = self.net()
+        refused = self.refusal(name, content)
+        self.assertEqual(refused.status_code, 429)
+        self.assertEqual(
+            refused.errors,
+            [f"A user can upload at most {nets.NETS_PER_DAY_MAX} nets in 24 hours"],
+        )
+        self.assertEqual(list(self.nets_dir.iterdir()), [])
+
+    def test_an_upload_older_than_a_day_does_not_count(self):
+        self.uploaded(nets.NETS_PER_DAY_MAX, hours_ago=25)
+        name, content = self.net()
+        self.store(name, content)
+        self.assertTrue((self.nets_dir / f"{name}.gz").exists())
+
+    def test_a_nearly_full_disk_refuses_a_net(self):
+        name, content = self.net()
+        usage = shutil.disk_usage(self.nets_dir)._replace(
+            free=nets.NETS_DISK_FREE_MIN + len(content) - 1
+        )
+        with (
+            patch.object(nets.shutil, "disk_usage", return_value=usage),
+            self.assertLogs("fishtest.nets", level="ERROR"),
+        ):
+            refused = self.refusal(name, content)
+        self.assertEqual(refused.status_code, 507)
+        self.assertEqual(list(self.nets_dir.iterdir()), [])
+        self.assertIsNone(self.rundb.get_nn(name))
+
+    def test_a_third_upload_at_once_is_refused(self):
+        self.assertEqual(nets.NET_UPLOADS_AT_ONCE, 2)
+        with nets.upload_slot(), nets.upload_slot():
+            with self.assertRaises(nets.NetRefused) as refused, nets.upload_slot():
+                pass
+        self.assertEqual(refused.exception.status_code, 503)
+        with nets.upload_slot():
+            pass
 
     def test_a_net_is_stored_compressed_and_recorded(self):
         name, content = self.net()

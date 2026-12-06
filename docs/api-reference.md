@@ -517,8 +517,8 @@ Uploads a net with an API token of the `write` scope. A session does not
 admit the request, so no other site's form can upload for a logged-in user.
 The body is the net itself, shorter than `NETWORK_SIZE_MAX` bytes (`nets.py`).
 `name` is `nn-`, the first 12 hexadecimal digits of the net's SHA-256, and
-`.nnue`. The server checks and stores the net as the `/upload` page does, and
-answers `{"name": NAME}` with HTTP 201.
+`.nnue`. The server checks and stores the net as the `/upload` page does, with
+the same bounds (`nets.py`), and answers `{"name": NAME}` with HTTP 201.
 
 | Request | Answer |
 |---|---|
@@ -527,6 +527,9 @@ answers `{"name": NAME}` with HTTP 201.
 | A body of `NETWORK_SIZE_MAX` bytes or more | `413`, nothing stored |
 | A name that is not of that form, or a hash that does not match it | `400`, nothing stored |
 | A name the server already holds | `409` |
+| A user who uploaded `NETS_PER_DAY_MAX` nets in the last 24 hours | `429`, nothing stored |
+| A net that would leave less than `NETS_DISK_FREE_MIN` bytes free on the disk | `507`, nothing stored |
+| `NET_UPLOADS_AT_ONCE` uploads already in progress on the instance | `503`, before the body is read |
 
 ```bash
 curl --data-binary @nn-0123456789ab.nnue \
