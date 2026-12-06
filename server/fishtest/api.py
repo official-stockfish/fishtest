@@ -83,6 +83,23 @@ def _iter_filelike(fileobj, chunk_size=1024 * 1024):
             close()
 
 
+def without_password(error):
+    """Describe a refused worker request as valgebra does, but its password.
+
+    The message goes to the log and back to the client, so the password's own
+    failure names where and how it fails, never the value sent.
+    """
+    lines = [
+        f"at password: expected {item['expected']} [{item['code']}]"
+        if item["path"][:1] == ("password",)
+        else item["message"]
+        for item in error.errors
+    ]
+    if len(lines) == 1:
+        return lines[0]
+    return f"{len(lines)} validation errors:\n" + "\n".join(lines)
+
+
 class GenericApi:
     def __init__(self, request):
         self.request = request
@@ -121,7 +138,7 @@ class WorkerApi(GenericApi):
         except ValidationError as e:
             if e.code == "json_invalid":
                 self.handle_error("request is not json encoded")
-            self.handle_error(str(e))
+            self.handle_error(without_password(e))
 
     def validate_username_password(self):
         # is the supplied password correct?
@@ -149,7 +166,7 @@ class WorkerApi(GenericApi):
         try:
             api_schema.validate(self.request_body, limit=REPORT_LIMIT)
         except ValidationError as e:
-            self.handle_error(str(e))
+            self.handle_error(without_password(e))
 
         # is a supplied run_id correct?
         if "run_id" in self.request_body:

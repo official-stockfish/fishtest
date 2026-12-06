@@ -8,6 +8,7 @@ import io
 import json
 import sys
 import unittest
+import unittest.mock
 from datetime import UTC, datetime
 
 import test_support
@@ -351,6 +352,19 @@ class TestHttpApi(unittest.TestCase):
                 status_code=401,
                 path=path,
             )
+
+    def test_a_refused_request_repeats_no_password(self):
+        secret = "a-password-that-must-stay-out-of-logs"
+        payload = self._payload(password=self.password)
+        payload["password"] = [secret]
+        with unittest.mock.patch("builtins.print") as printed:
+            response = self.client.post("/api/request_version", json=payload)
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn(secret, response.text)
+        self.assertIn("at password: expected str [string_type]", response.text)
+        logged = " ".join(str(call.args) for call in printed.call_args_list)
+        self.assertNotIn(secret, logged)
+        self.assertIn("at password", logged)
 
     def test_worker_endpoints_missing_password_is_validation_error(self):
         endpoints = [
