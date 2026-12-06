@@ -158,6 +158,12 @@ Every other worker endpoint validates the whole body against `api_schema`:
 With a `task_id`, the request's `worker_info.unique_key` and
 `worker_info.username` must equal the task's.
 
+A body longer than `API_BODY_MAX_BYTES`, or `API_PGN_BODY_MAX_BYTES` for
+`upload_pgn` (`http/settings.py`), returns HTTP 413 before the rest of it is
+read, whether or not the request declares its length. This holds for every
+endpoint in this reference but `POST /api/upload_net/{name}`, which has a limit
+of its own.
+
 A refused body's error names each failing field and what it expects, and
 repeats every value but the password.
 

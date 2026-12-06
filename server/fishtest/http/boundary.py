@@ -15,6 +15,7 @@ from functools import cached_property
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
+from fastapi import HTTPException
 from starlette.requests import Request
 
 from fishtest.http.cookie_session import (
@@ -37,6 +38,7 @@ from fishtest.http.dependencies import (
 from fishtest.http.jinja import static_url
 from fishtest.http.open_graph import default_open_graph
 from fishtest.http.settings import (
+    API_BODY_MAX_BYTES,
     API_TOKEN_BURST,
     API_TOKEN_RATE_PER_SECOND,
     SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
@@ -204,14 +206,38 @@ class ApiTokenRateLimit:
 api_token_rate_limit = ApiTokenRateLimit(API_TOKEN_RATE_PER_SECOND, API_TOKEN_BURST)
 
 
+async def read_body(request: Request, limit: int) -> bytes:
+    """Return the request body, or answer 413 once it is longer than `limit`.
+
+    The check runs on the declared length and then on each chunk, so a client
+    makes the instance hold no more than `limit` bytes.
+    """
+    refused = HTTPException(
+        status_code=413,
+        detail={"error": f"{request.url.path}: request body exceeds {limit} bytes"},
+    )
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > limit:
+        raise refused
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > limit:
+            raise refused
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 async def get_request_shim(
     request: Request,
     matchdict: dict[str, str] | None = None,
+    *,
+    max_body: int = API_BODY_MAX_BYTES,
 ) -> ApiRequestShim:
-    """Dependency that builds the API request shim."""
+    """Dependency that builds the API request shim, its body at most `max_body`."""
     return ApiRequestShim(
         request,
-        raw_body=await request.body(),
+        raw_body=await read_body(request, max_body),
         matchdict=matchdict,
     )
 

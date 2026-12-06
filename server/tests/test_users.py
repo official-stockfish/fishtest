@@ -10,6 +10,7 @@ from valgebra import ValidationError
 
 from fishtest.http.settings import (
     SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
+    UI_FORM_BODY_MAX_BYTES,
     UI_STATE_COOKIE_MAX_AGE_SECONDS,
 )
 from fishtest.util import PASSWORD_MAX_LENGTH
@@ -50,6 +51,42 @@ class TestUsers(UiUserTestCase):
         )
         self.assertEqual(response.status_code, 403)
         self.assertIn("Please login", response.text)
+
+    def test_a_form_longer_than_the_limit_is_refused_unread(self):
+        response = self.client.post(
+            "/login",
+            content=b"username=x&password=" + b"y" * UI_FORM_BODY_MAX_BYTES,
+            headers={"content-type": "application/x-www-form-urlencoded"},
+        )
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_a_form_that_declares_no_length_is_refused(self):
+        def chunks():
+            yield b"username=x&password=y"
+
+        response = self.client.post(
+            "/login",
+            content=chunks(),
+            headers={"content-type": "application/x-www-form-urlencoded"},
+        )
+        self.assertEqual(response.status_code, 411)
+
+    def test_a_post_with_no_body_is_read(self):
+        # Neither Content-Length nor Transfer-Encoding: an empty body.
+        request = self.client.build_request("POST", "/logout")
+        del request.headers["content-length"]
+        response = self.client.send(request, follow_redirects=False)
+        self.assertNotIn(response.status_code, (411, 413))
+
+    def test_the_upload_form_may_send_a_net(self):
+        response = self.client.post(
+            "/upload",
+            files={
+                "network": ("nn-0123456789ab.nnue", b"n" * 2 * UI_FORM_BODY_MAX_BYTES)
+            },
+        )
+        self.assertNotIn(response.status_code, (411, 413))
 
     def test_login_invalid_password_renders_flash(self):
         response = self.client.get("/login")

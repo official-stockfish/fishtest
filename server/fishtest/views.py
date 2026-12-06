@@ -25,6 +25,7 @@ import requests
 from fastapi import APIRouter
 from markupsafe import Markup
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import FormData  # noqa: TC002
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request  # noqa: TC002
 from starlette.responses import HTMLResponse, RedirectResponse, Response
@@ -70,11 +71,13 @@ from fishtest.http.settings import (
     SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
     TASKS_MAX_ALL,
     TASKS_PAGE_SIZE,
+    UI_FORM_BODY_MAX_BYTES,
     UI_FORM_MAX_FIELDS,
     UI_FORM_MAX_FILES,
     UI_FORM_MAX_PART_SIZE_BYTES,
     UI_HTTP_TIMEOUT_SECONDS,
     UI_STATE_COOKIE_MAX_AGE_SECONDS,
+    UI_UPLOAD_BODY_MAX_BYTES,
     USER_MANAGEMENT_MAX_ALL,
     USER_MANAGEMENT_PAGE_SIZE,
     WORKERS_MAX_ALL,
@@ -501,6 +504,53 @@ def _vary_on_fragment_headers(response: Response) -> None:
         _append_vary_header(response, header)
 
 
+def _check_form_body(request: Request) -> None:
+    """Raise 413 for a form body too long to read, or 411 for a chunked one.
+
+    Starlette keeps a urlencoded form in memory whole, so the length is checked
+    before it reads a byte. Browsers declare it, and so does nginx upstream.
+    """
+    limit = (
+        UI_UPLOAD_BODY_MAX_BYTES
+        if request.url.path == "/upload"
+        else UI_FORM_BODY_MAX_BYTES
+    )
+    length = request.headers.get("content-length", "")
+    if "chunked" in request.headers.get("transfer-encoding", "").lower():
+        # A body of no declared length; one with neither header has none at all
+        # (RFC 9112, section 6.3), as a POST to /logout from fetch may.
+        status = 411
+    elif length.isdigit() and int(length) > limit:
+        status = 413
+    else:
+        return
+    raise StarletteHTTPException(
+        status_code=status,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def _read_post(
+    request: Request,
+    cfg: _ViewRouteConfig,
+    session: CookieSession,
+) -> FormData:
+    """Read a POST form within its bounds, and check its CSRF token if asked."""
+    _check_form_body(request)
+    post = await request.form(
+        max_files=FORM_MAX_FILES,
+        max_fields=FORM_MAX_FIELDS,
+        max_part_size=FORM_MAX_PART_SIZE,
+    )
+    if cfg.get("require_csrf"):
+        csrf_or_403(
+            request=request,
+            session=session,
+            form_token=csrf_token_from_form(post),
+        )
+    return post
+
+
 async def _dispatch_view(
     fn: Callable[..., Any],
     cfg: _ViewRouteConfig,
@@ -511,17 +561,7 @@ async def _dispatch_view(
     session = context["session"]
     post = None
     if request.method == "POST":
-        post = await request.form(
-            max_files=FORM_MAX_FILES,
-            max_fields=FORM_MAX_FIELDS,
-            max_part_size=FORM_MAX_PART_SIZE,
-        )
-        if cfg.get("require_csrf"):
-            csrf_or_403(
-                request=request,
-                session=session,
-                form_token=csrf_token_from_form(post),
-            )
+        post = await _read_post(request, cfg, session)
 
     shim = _ViewContext(request, session, post, path_params, context=context)
 
