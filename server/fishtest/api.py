@@ -24,7 +24,7 @@ import fishtest.github_api as gh
 from fishtest.constants import API_TOKEN_SCOPES
 from fishtest.http import boundary
 from fishtest.http.boundary import ApiRequestShim, get_request_shim
-from fishtest.http.settings import ANONYMOUS_RUN_MAX_AGE_DAYS
+from fishtest.http.settings import ANONYMOUS_RUN_MAX_AGE_DAYS, API_PGN_BODY_MAX_BYTES
 from fishtest.schemas import (
     ACTION_MESSAGE_SIZE,
     REPORT_LIMIT,
@@ -892,7 +892,7 @@ async def api_worker_log(request: Request):
 
 @router.post("/api/upload_pgn")
 async def api_upload_pgn(request: Request):
-    api = WorkerApi(await get_request_shim(request))
+    api = WorkerApi(await get_request_shim(request, max_body=API_PGN_BODY_MAX_BYTES))
     return await run_in_threadpool(api.upload_pgn)
 
 

@@ -124,13 +124,16 @@ Current middleware stack (all are pure ASGI):
     `RejectNonPrimaryWorkerApiMiddleware` -> `AttachRequestStateMiddleware` ->
     `ShutdownGuardMiddleware` -> `HeadMethodMiddleware`
 
-**Request form limits** (DOS protection):
+**Request form limits** (DOS protection): `_check_form_body` answers a body
+longer than `UI_FORM_BODY_MAX_BYTES` (`UI_UPLOAD_BODY_MAX_BYTES` for `/upload`)
+with 413, and a chunked one, of no declared length, with 411, before the form
+is read; Starlette keeps a urlencoded form in memory whole. Then:
 
 ```python
 post = await request.form(
-    max_files=FORM_MAX_FILES,          # UI_FORM_MAX_FILES = 2
-    max_fields=FORM_MAX_FIELDS,        # UI_FORM_MAX_FIELDS = 200
-    max_part_size=FORM_MAX_PART_SIZE,  # UI_FORM_MAX_PART_SIZE_BYTES = 200 MB
+    max_files=FORM_MAX_FILES,          # UI_FORM_MAX_FILES
+    max_fields=FORM_MAX_FIELDS,        # UI_FORM_MAX_FIELDS
+    max_part_size=FORM_MAX_PART_SIZE,  # UI_FORM_MAX_PART_SIZE_BYTES
 )
 ```
 

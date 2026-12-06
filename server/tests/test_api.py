@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 import test_support
 
 from fishtest.http.boundary import api_token_rate_limit
+from fishtest.http.settings import API_BODY_MAX_BYTES, API_PGN_BODY_MAX_BYTES
 from fishtest.run_cache import Prio
 from fishtest.schemas import REPORT_LIMIT
 
@@ -352,6 +353,40 @@ class TestHttpApi(unittest.TestCase):
                 status_code=401,
                 path=path,
             )
+
+    def test_a_body_past_the_limit_is_refused(self):
+        response = self.client.post(
+            "/api/request_version",
+            content=b"{" + b" " * API_BODY_MAX_BYTES + b"}",
+            headers={"content-type": "application/json"},
+        )
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(
+            response.json()["error"],
+            f"/api/request_version: request body exceeds {API_BODY_MAX_BYTES} bytes",
+        )
+
+    def test_a_body_without_a_length_is_refused_at_the_limit(self):
+        def chunks():
+            for _ in range(API_BODY_MAX_BYTES // 65536 + 8):
+                yield b" " * 65536
+
+        response = self.client.post("/api/request_version", content=chunks())
+        self.assertEqual(response.status_code, 413)
+
+    def test_a_pgn_upload_may_send_more(self):
+        response = self.client.post(
+            "/api/upload_pgn",
+            content=b"{" + b" " * (2 * API_BODY_MAX_BYTES) + b"}",
+            headers={"content-type": "application/json"},
+        )
+        self.assertNotEqual(response.status_code, 413)
+        response = self.client.post(
+            "/api/upload_pgn",
+            content=b"{" + b" " * API_PGN_BODY_MAX_BYTES + b"}",
+            headers={"content-type": "application/json"},
+        )
+        self.assertEqual(response.status_code, 413)
 
     def test_a_refused_request_repeats_no_password(self):
         secret = "a-password-that-must-stay-out-of-logs"

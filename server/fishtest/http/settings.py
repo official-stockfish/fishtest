@@ -61,6 +61,12 @@ API_TOKEN_DEFAULT_LIFETIME_DAYS: int = 90
 API_TOKEN_RATE_PER_SECOND: float = 2.0
 API_TOKEN_BURST: int = 20
 
+# The longest body an API request may send, and a PGN upload's: a task's games,
+# gzipped and base64-encoded. A longer body answers 413 before the rest is read.
+# Details: docs/api-reference.md (section: "Request body").
+API_BODY_MAX_BYTES: int = 1024 * 1024
+API_PGN_BODY_MAX_BYTES: int = 16 * 1024 * 1024
+
 # Template and UI view defaults.
 WORKERS_PAGE_SIZE: int = 25
 WORKERS_MAX_ALL: int = 5000
@@ -81,7 +87,13 @@ FINISHED_FILTER_MAX_COUNT_ANON: int = 1000
 UI_HTTP_TIMEOUT_SECONDS: float = 15.0
 UI_FORM_MAX_FILES: int = 2
 UI_FORM_MAX_FIELDS: int = 200
-UI_FORM_MAX_PART_SIZE_BYTES: int = 200 * 1024 * 1024
+# The largest form field held in memory; an uploaded file goes to disk instead.
+UI_FORM_MAX_PART_SIZE_BYTES: int = 1024 * 1024
+# The longest body a page form may send, and the net upload's: the net, below
+# NETWORK_SIZE_MAX, and the form around it. A longer body answers 413, and a
+# chunked one, of no declared length, 411, before the form is read.
+UI_FORM_BODY_MAX_BYTES: int = 1024 * 1024
+UI_UPLOAD_BODY_MAX_BYTES: int = 201 * 1000 * 1000
 
 
 def env_int(name: str, *, default: int) -> int:

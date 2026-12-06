@@ -314,8 +314,12 @@ following steps in order:
 
 1. **Request context assembly** -- calls `get_request_context(request)` to load
    the session and DB handles.
-2. **POST body parsing** -- `await request.form()` with configured limits
-   (`max_files=2`, `max_fields=200`, `max_part_size=200MB`).
+2. **POST body parsing** -- a body longer than `UI_FORM_BODY_MAX_BYTES`, or
+   `UI_UPLOAD_BODY_MAX_BYTES` for `/upload`, answers 413, and a chunked body,
+   which declares no length, 411, before a byte of it is read. Then
+   `await request.form()` with `UI_FORM_MAX_FILES`, `UI_FORM_MAX_FIELDS` and
+   `UI_FORM_MAX_PART_SIZE_BYTES` (`http/settings.py`); an uploaded file goes
+   to disk, and any other field stays in memory.
 3. **CSRF enforcement** -- if `require_csrf` is set, validates the token from
    the form field or `X-CSRF-Token` header against the session token.
 4. **`_ViewContext` construction** -- bundles request, session, POST data,
