@@ -41,7 +41,7 @@ from fishtest.schemas import (
 from fishtest.stats.stat_util import SPRT_elo, get_elo
 from fishtest.util import is_old_run_id, parse_page_number, strip_run, worker_name
 
-WORKER_VERSION = 333
+WORKER_VERSION = 334
 
 # The largest filter the notifications client sends, an `$in` over the run ids
 # its LRU holds, is about 30 KB at the schema's list cap.
