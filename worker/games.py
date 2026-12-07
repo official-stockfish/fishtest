@@ -925,6 +925,7 @@ def setup_engine(
             start_new_session=False if IS_WINDOWS else True,
             stderr=subprocess.PIPE,
             universal_newlines=True,
+            errors="replace",
             bufsize=1,
             close_fds=not IS_WINDOWS,
         ) as p:
@@ -954,7 +955,7 @@ def setup_engine(
             )
         if p.returncode != 0:
             raise FatalException(
-                f"Executing {' '.join(cmd)} failed. Error: {p.stderr.decode().strip()}",
+                f"Executing {' '.join(cmd)} failed. Error: {p.stderr.decode(errors='replace').strip()}",
             )
 
         # We called setup_engine() because the engine was not cached.

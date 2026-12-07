@@ -74,7 +74,7 @@ MIN_CLANG_MINOR = 0
 
 FASTCHESS_SHA = "7fe3497eac7cbd71cba50452945d4c405bb52f5d"
 
-WORKER_VERSION = 333
+WORKER_VERSION = 334
 FILE_LIST = ["updater.py", "worker.py", "games.py"]
 HTTP_TIMEOUT = 30.0
 INITIAL_RETRY_TIME = 15.0
@@ -480,6 +480,7 @@ def setup_fastchess(worker_dir, compiler, concurrency, global_cache, tests=False
                 stdout=None if tests else subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 universal_newlines=True,
+                errors="replace",
                 bufsize=1,
                 close_fds=not IS_WINDOWS,
             ) as p:
@@ -1138,7 +1139,7 @@ def verify_toolchain():
             p = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             if p.returncode != 0:
                 print(
-                    f"'{cmd_str}' returned code: {format_returncode(p.returncode)} and error: {p.stderr.decode().strip()}"
+                    f"'{cmd_str}' returned code: {format_returncode(p.returncode)} and error: {p.stderr.decode(errors='replace').strip()}"
                 )
                 missing_tools.append(name)
         except (OSError, subprocess.SubprocessError) as e:
