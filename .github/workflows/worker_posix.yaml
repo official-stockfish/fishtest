@@ -7,46 +7,39 @@ permissions:
 
 jobs:
   test:
+    name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     env:
       PYTHONPATH: ${{ github.workspace }}/worker/packages
     strategy:
       fail-fast: false
       matrix:
+        # One runner per system, every Python version on it: a runner, above all
+        # a macOS one, waits in a queue far longer than the tests take.
         include:
           # setup-python provides no Python 3.8 or 3.9 builds for Ubuntu 26.04
           - os: ubuntu-24.04
-            python-version: "3.8"
-          - os: ubuntu-24.04
-            python-version: "3.9"
+            python-versions: |
+              3.8
+              3.9
           - os: ubuntu-26.04
-            python-version: "3.10"
-          - os: ubuntu-26.04
-            python-version: "3.11"
-          - os: ubuntu-26.04
-            python-version: "3.12"
-          - os: ubuntu-26.04
-            python-version: "3.13"
-          - os: ubuntu-26.04
-            python-version: "3.14"
-          - os: ubuntu-26.04
-            python-version: "3.15"
+            python-versions: |
+              3.10
+              3.11
+              3.12
+              3.13
+              3.14
+              3.15
           - os: macos-26
-            python-version: "3.8"
-          - os: macos-26
-            python-version: "3.9"
-          - os: macos-26
-            python-version: "3.10"
-          - os: macos-26
-            python-version: "3.11"
-          - os: macos-26
-            python-version: "3.12"
-          - os: macos-26
-            python-version: "3.13"
-          - os: macos-26
-            python-version: "3.14"
-          - os: macos-26
-            python-version: "3.15"
+            python-versions: |
+              3.8
+              3.9
+              3.10
+              3.11
+              3.12
+              3.13
+              3.14
+              3.15
     defaults:
       run:
         working-directory: worker
@@ -56,10 +49,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python ${{ matrix.python-version }}
+      - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: ${{ matrix.python-versions }}
 
-      - name: Run worker tests
-        run: python -m unittest discover -vb -s tests
+      - name: Run worker tests on each Python
+        env:
+          PYTHON_VERSIONS: ${{ matrix.python-versions }}
+        run: |
+          status=0
+          for version in $PYTHON_VERSIONS; do
+            echo "::group::Python $version"
+            if ! "python$version" -m unittest discover -vb -s tests; then
+              echo "::error::worker tests fail on Python $version"
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"
