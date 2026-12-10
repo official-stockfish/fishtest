@@ -171,8 +171,9 @@ Environment="FISHTEST_PRIMARY_PORT=8000"
 WorkingDirectory=/home/USER_NAME/fishtest/server
 User=USER_NAME
 
-# At 20k workers the primary needs ~15k fds; 32768 provides 2x headroom.
-LimitNOFILE=32768
+# The soft open-file limit: at 20k workers the primary needs ~15k fds, and
+# 32768 is 2x headroom. The hard limit is systemd's default, 524288.
+LimitNOFILE=32768:524288
 
 ExecStart=/home/USER_NAME/fishtest/server/.venv/bin/python -m uvicorn fishtest.app:app --host 127.0.0.1 --port %i --proxy-headers --forwarded-allow-ips=127.0.0.1 --backlog 16384 --log-level warning --workers $UVICORN_WORKERS --timeout-keep-alive 75
 Restart=on-failure
@@ -786,8 +787,9 @@ error_log  /var/log/nginx/error.log notice;
 pid        /run/nginx.pid;
 include    /etc/nginx/modules-enabled/*.conf;
 
-# must exceed worker_connections (32768); 40k allows headroom for connections + misc
-worker_rlimit_nofile  40000;
+# 2 x worker_connections: a descriptor for each connection, client or
+# upstream, and one for each file a client connection sends (/static/, /nn/)
+worker_rlimit_nofile  65536;
 
 events {
     # total capacity = worker_connections * worker_processes = 65536
@@ -831,6 +833,11 @@ At 20,000 workers each nginx worker process handles approximately 10,000
 client connections plus 10,000 upstream proxy connections (~20,000 total).
 `worker_connections 32768` provides 1.6x headroom per worker.
 
+`worker_rlimit_nofile 65536` is twice `worker_connections`: each connection
+of a worker, client or upstream, takes a descriptor, and so does each file a
+static response sends. nginx raises the limit of its workers itself, up to
+systemd's default hard limit, 524288.
+
 `keepalive 256` sets the maximum number of idle keepalive connections
 retained per upstream block. At 9,400 workers the sustained request rate
 is ~150 req/s with most requests completing in <100 ms. The value 256
@@ -854,35 +861,33 @@ backends rather than accumulating stale connections:
 ## Kernel tuning (sysctl)
 
 For the 20,000-worker target, verify the following `sysctl` values.
-Add to `/etc/sysctl.d/99-fishtest.conf` if needed:
+Add to `/etc/sysctl.d/99-fishtest.conf` if needed, and replace `SSH_PORT`
+with the port sshd listens on:
 
 ```ini
-# fishtest production tuning (target: 20,000 workers)
+# fishtest production tuning (target: 20,000 workers). Each value raises a
+# kernel default.
 
 # must be >= uvicorn --backlog (16384); 32768 absorbs thundering-herd reconnections
 net.core.somaxconn = 32768
 net.core.netdev_max_backlog = 32768
 net.ipv4.tcp_max_syn_backlog = 32768
 
-# 20k client + 20k upstream + mongodb + misc approx 45k peak; 120k provides ~2.5x headroom
-fs.file-max = 120000
-
 # each proxied request consumes an ephemeral port; default range (~28k) is too narrow
 net.ipv4.ip_local_port_range = 1024 65535
 
-# the range above holds the instance ports and MongoDB's: reserve them, or an
-# outbound connection takes one as its source port while its server restarts,
-# and the server then fails to bind it ("address already in use")
-net.ipv4.ip_local_reserved_ports = 8000-8003,27017
-
-# fast socket recycling under high connection churn
-net.ipv4.tcp_tw_reuse = 1
-
-# handle high-frequency socket churn from 20k workers; prevents 'time wait bucket table overflow'
-net.ipv4.tcp_max_tw_buckets = 65536
+# the instances, MongoDB and SSH listen inside the range above: reserving
+# their ports keeps them free for their servers, which bind them again on restart
+net.ipv4.ip_local_reserved_ports = 8000-8003,SSH_PORT,27017
 ```
 
-Apply with `sudo sysctl --system`.
+Apply with `sudo sysctl --system`. A key removed from the file keeps its
+live value until the next boot.
+
+systemd and the kernel size three more limits. systemd raises `fs.file-max`
+to its maximum at boot. The kernel sizes `net.ipv4.tcp_max_tw_buckets` from
+the memory. `net.ipv4.tcp_tw_reuse = 2` reuses the TIME-WAIT sockets of
+loopback connections, the ones from nginx to the instances.
 
 `net.core.somaxconn` must be >= the Uvicorn `--backlog` value (16384).
 Otherwise the kernel silently truncates the listen queue. The value 32768
@@ -890,9 +895,9 @@ provides 2x headroom and absorbs a full thundering-herd reconnection burst.
 
 ## User limits
 
-systemd `LimitNOFILE` only applies to services started by systemd. For
-interactive sessions (SSH maintenance, cron jobs), set PAM limits so the
-USER_NAME user inherits the same file-descriptor ceiling:
+systemd `LimitNOFILE` applies to the services systemd starts. PAM limits
+set the soft open-file limit of the USER_NAME user's SSH and cron sessions,
+under systemd's default hard limit, 524288:
 
 ```bash
 sudo mkdir -p /etc/security/limits.d
@@ -901,16 +906,17 @@ sudo mkdir -p /etc/security/limits.d
 File: `/etc/security/limits.d/99-fishtest.conf`
 
 ```ini
-# interactive fd ceiling for the USER_NAME user.
-# soft (8192) covers SSH maintenance; hard (32768) matches systemd LimitNOFILE.
+# The soft open-file limit of the USER_NAME user's SSH and cron sessions: 8192
+# covers maintenance. A command that needs more raises its soft limit
+# (ulimit -n) up to the hard limit, systemd's default 524288.
 USER_NAME         soft    nofile          8192
-USER_NAME         hard    nofile          32768
 ```
 
 ## Capacity audit script
 
 Run on the production host to verify that kernel, nginx, and process
-limits are correctly sized for the 20,000-worker target:
+limits are correctly sized for the 20,000-worker target. Replace `SSH_PORT`
+with the port sshd listens on:
 
 ```bash
 #!/usr/bin/env bash
@@ -922,7 +928,7 @@ set -euo pipefail
 readonly target=20000
 readonly expected_nofile=32768
 readonly expected_backlog=16384
-readonly expected_tw=65536
+readonly ssh_port=SSH_PORT
 readonly red=$'\033[0;31m'
 readonly ylw=$'\033[0;33m'
 readonly grn=$'\033[0;32m'
@@ -942,12 +948,35 @@ somax=$(cat /proc/sys/net/core/somaxconn)
     && pass "${somax} >= ${expected_backlog}" \
     || fail "${somax} < ${expected_backlog}"
 
-# kernel: tw_buckets must handle high connection churn
-printf "  %-25s " "tcp_max_tw_buckets:"
-tw_buckets=$(cat /proc/sys/net/ipv4/tcp_max_tw_buckets)
-[[ "${tw_buckets}" -ge "${expected_tw}" ]] \
-    && pass "${tw_buckets} >= ${expected_tw}" \
-    || fail "${tw_buckets} < ${expected_tw}"
+# kernel: fs.file-max holds the open-file limits of nginx, mongod and the instances
+printf "  %-25s " "fs.file-max:"
+need=0
+for unit in nginx mongod fishtest@8000 fishtest@8001 fishtest@8002 fishtest@8003; do
+    cgroup=$(systemctl show -p ControlGroup --value "${unit}")
+    for pid in $(cat "/sys/fs/cgroup${cgroup}/cgroup.procs" 2>/dev/null); do
+        lim=$(awk '/Max open files/ {print $4}' "/proc/${pid}/limits" 2>/dev/null || true)
+        [[ "${lim}" =~ ^[0-9]+$ ]] && need=$((need + lim))
+    done
+done
+file_max=$(cat /proc/sys/fs/file-max)
+[[ "${file_max}" -ge "${need}" ]] \
+    && pass "${file_max} >= ${need}" \
+    || fail "${file_max} < ${need}"
+
+# kernel: loopback connections reuse their TIME-WAIT sockets
+printf "  %-25s " "tcp_tw_reuse:"
+tw_reuse=$(cat /proc/sys/net/ipv4/tcp_tw_reuse)
+[[ "${tw_reuse}" -eq 2 ]] \
+    && pass "2, loopback" \
+    || warn "${tw_reuse}, wanted 2"
+
+# kernel: TIME-WAIT sockets stay below half the kernel's limit
+printf "  %-25s " "TIME-WAIT sockets:"
+tw=$(ss -Htan state time-wait | wc -l)
+tw_max=$(cat /proc/sys/net/ipv4/tcp_max_tw_buckets)
+[[ $((tw * 2)) -lt "${tw_max}" ]] \
+    && pass "${tw} of ${tw_max}" \
+    || warn "${tw} of ${tw_max}"
 
 # kernel: ephemeral port range (need ~40k for proxied connections + headroom)
 printf "  %-25s " "ephemeral ports:"
@@ -960,9 +989,10 @@ range=$((port_high - port_low))
 # kernel: the ports the servers bind are kept out of the ephemeral range
 printf "  %-25s " "reserved ports:"
 reserved=$(cat /proc/sys/net/ipv4/ip_local_reserved_ports)
-[[ "${reserved}" == *8000-8003* && "${reserved}" == *27017* ]] \
+[[ ",${reserved}," == *,8000-8003,* && ",${reserved}," == *,${ssh_port},* \
+    && ",${reserved}," == *,27017,* ]] \
     && pass "${reserved}" \
-    || fail "${reserved:-none}: reserve 8000-8003,27017"
+    || fail "${reserved:-none}: reserve 8000-8003,${ssh_port},27017"
 
 # nginx: total capacity must handle client + upstream connections
 printf "  %-25s " "nginx capacity:"
@@ -976,6 +1006,14 @@ need=$((target * 2))
 [[ "${total}" -ge "${need}" ]] \
     && pass "${total} >= ${need}" \
     || fail "${total} < ${need}"
+
+# nginx: each worker's fd limit is twice worker_connections
+printf "  %-25s " "nginx worker fd limit:"
+w_pid=$(pgrep -u www-data -x nginx | head -1 || true)
+w_lim=$(awk '/Max open files/ {print $4}' "/proc/${w_pid}/limits" 2>/dev/null || true)
+[[ -n "${w_lim}" && "${w_lim}" -ge $((2 * w_conn)) ]] \
+    && pass "${w_lim} >= $((2 * w_conn))" \
+    || fail "${w_lim:-no worker} < $((2 * w_conn))"
 
 # listen backlogs (nginx front door + each uvicorn port)
 echo "  listen backlogs (>= ${expected_backlog}):"
