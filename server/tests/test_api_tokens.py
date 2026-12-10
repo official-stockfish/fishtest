@@ -1088,6 +1088,7 @@ class TestApiTokenProfilePage(_TokenTestCase):
             data={
                 "csrf_token": test_support.extract_csrf_token(page.text),
                 "user": self.username,
+                "action": "password_update",
                 "old_password": self.password,
                 "password": new_password,
                 "password2": new_password,
