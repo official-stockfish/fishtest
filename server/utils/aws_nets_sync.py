@@ -4,16 +4,19 @@
 This script offers two modes:
   - Backup: Synchronize new neural net files to AWS S3.
   - Check: Verify local neural net file hashes.
+
+The backup runs the AWS CLI installed in this script's Python environment. The
+CLI finds its keys itself: in the environment (AWS_ACCESS_KEY_ID and
+AWS_SECRET_ACCESS_KEY), else in ~/.aws/credentials.
 """
 
 import argparse
 import gzip
 import hashlib
 import logging
-import os
-import re
 import subprocess
 import sys
+import sysconfig
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -30,59 +33,8 @@ class AwsConfig:
 
     bucket: str = "s3://fishtest/backup/archive/nn/"
     bin: Path = field(
-        default_factory=lambda: (
-            Path(get_required_env_var("VENV", expand=True)) / "bin" / "aws"
-        ),
+        default_factory=lambda: Path(sysconfig.get_path("scripts")) / "aws",
     )
-    access_key_id: str = field(
-        default_factory=lambda: get_required_env_var("AWS_ACCESS_KEY_ID"),
-    )
-    secret_access_key: str = field(
-        default_factory=lambda: get_required_env_var("AWS_SECRET_ACCESS_KEY"),
-    )
-
-    def get_aws_env(self) -> dict[str, str]:
-        """Return the AWS environment variables."""
-        return {
-            "AWS_ACCESS_KEY_ID": self.access_key_id,
-            "AWS_SECRET_ACCESS_KEY": self.secret_access_key,
-        }
-
-
-def get_required_env_var(key: str, *, expand: bool = False) -> str:
-    """Read a required variable from $HOME/.profile directly.
-
-    Search for a line like:
-    export VARIABLE_NAME=value
-    export VARIABLE_NAME="value"
-    export VARIABLE_NAME='value'
-    Optionally expand environment variables if 'expand' is True.
-    """
-    profile_path = Path.home() / ".profile"
-    if profile_path.exists():
-        with profile_path.open() as profile:
-            pattern = re.compile(
-                r"^export\s+" + re.escape(key) + r"=(?:([\"'])(.*?)\1|(\S+))$",
-            )
-            for line in profile:
-                match = pattern.match(line.strip())
-                if match:
-                    if match.group(1):
-                        quote = match.group(1)
-                        # Guard against quoted spaces/tabs in value
-                        val = (match.group(2) or "").strip()
-                        if not val:
-                            break
-                        if expand and quote == '"':
-                            return os.path.expandvars(val)
-                        return val
-                    # Guard against empty value from a wrong regex
-                    val = (match.group(3) or "").strip()
-                    if not val:
-                        break
-                    return os.path.expandvars(val) if expand else val
-    detail = f"Required variable '{key}' not found/set in $HOME/.profile"
-    raise OSError(detail)
 
 
 def is_valid_net_hash(net: Path) -> bool:
@@ -111,14 +63,17 @@ def verify_net_hashes(net_path_list: Iterable[Path]) -> list[Path]:
         ]
 
 
-def execute_aws_command(aws_cmd: list[str | Path], env: dict[str, str]) -> list[str]:
-    """Run an AWS CLI command with provided aws_env and return the output."""
+def execute_aws_command(aws_cmd: list[str | Path]) -> list[str]:
+    """Run an AWS CLI command in this process's environment and return its output.
+
+    Raise CalledProcessError when the command fails; the CLI writes the reason
+    to stderr.
+    """
     aws_log = subprocess.run(
         aws_cmd,
         stdout=subprocess.PIPE,
-        env=env,
         text=True,
-        check=False,
+        check=True,
     )
     return aws_log.stdout.splitlines()
 
@@ -126,7 +81,7 @@ def execute_aws_command(aws_cmd: list[str | Path], env: dict[str, str]) -> list[
 def list_aws_bucket(config: AwsConfig) -> list[str]:
     """List the contents of the AWS S3 bucket."""
     aws_cmd: list[str | Path] = [config.bin, "s3", "ls", config.bucket]
-    return execute_aws_command(aws_cmd, config.get_aws_env())
+    return execute_aws_command(aws_cmd)
 
 
 def sync_aws_directory(
@@ -142,12 +97,14 @@ def sync_aws_directory(
         "sync",
         local_path,
         config.bucket,
-        "--exclude='*'",
-        "--include='*.nnue.gz'",
+        "--exclude",
+        "*",
+        "--include",
+        "*.nnue.gz",
     ]
     if dryrun:
         aws_cmd.append("--dryrun")
-    return execute_aws_command(aws_cmd, config.get_aws_env())
+    return execute_aws_command(aws_cmd)
 
 
 def is_net_in_log(net: Path, log: list[str]) -> bool:
@@ -195,11 +152,7 @@ def sync_new_nets_to_aws(new_nets: Iterable[Path], config: AwsConfig) -> None:
 
 def backup_nets_to_aws(nets_folder: Path) -> None:
     """Back up neural network files to AWS S3."""
-    try:
-        config = AwsConfig()
-    except OSError:
-        logger.exception("Missing AWS environment variable")
-        sys.exit(1)
+    config = AwsConfig()
     try:
         logger.info("Start nets backup...")
         new_nets = find_unregistered_nets(nets_folder, config)
