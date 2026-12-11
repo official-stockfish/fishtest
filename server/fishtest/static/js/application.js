@@ -11,6 +11,7 @@ let broadcastDispatch = {
   handleModalFocusManagement();
   protectForms();
   handlePanelToggleCookies();
+  handleRunInfoToggles();
   handleCheckboxUiCookies();
   handleApplicationLogout();
   handleBannerCloseButtons();
@@ -172,6 +173,122 @@ function handlePanelToggleCookies() {
 
     button.textContent = nextState;
     writeUiCookie(cookieName, nextState, maxAge);
+  });
+}
+
+function handleRunInfoToggles() {
+  const expandedRunIds = new Set();
+
+  function getRunId(cell) {
+    return cell.closest("tr[id^='run-']")?.id ?? "";
+  }
+
+  function syncRunInfoToggle(cell) {
+    const text = cell.querySelector(".run-info-text");
+    const toggle = cell.querySelector(".run-info-toggle");
+    if (!(text instanceof HTMLElement) || !(toggle instanceof HTMLElement)) {
+      return;
+    }
+
+    const runId = getRunId(cell);
+    const expanded =
+      Boolean(runId && expandedRunIds.has(runId)) ||
+      cell.classList.contains("is-expanded");
+
+    if (expanded) {
+      cell.classList.add("is-expanded");
+      toggle.hidden = false;
+      toggle.textContent = "Show less";
+      toggle.setAttribute("aria-expanded", "true");
+      toggle.setAttribute("aria-label", "Show less of description");
+      return;
+    }
+
+    cell.classList.remove("is-expanded");
+    const isOverflowing =
+      text.clientHeight > 0 && text.scrollHeight > text.clientHeight + 1;
+    toggle.hidden = !isOverflowing;
+    toggle.textContent = "[...]";
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.setAttribute("aria-label", "Show full description");
+  }
+
+  function updateRunInfoToggles(root = document) {
+    const selector =
+      root instanceof Element && root.closest(".run-table")
+        ? ".run-info"
+        : ".run-table .run-info";
+    root.querySelectorAll(selector).forEach(syncRunInfoToggle);
+  }
+
+  updateRunInfoToggles(document);
+
+  document.addEventListener("click", (e) => {
+    if (!(e.target instanceof Element)) {
+      return;
+    }
+    const toggle = e.target.closest(".run-table .run-info-toggle");
+    if (!(toggle instanceof HTMLElement)) {
+      return;
+    }
+    const cell = toggle.closest(".run-info");
+    if (!(cell instanceof HTMLElement)) {
+      return;
+    }
+
+    const expanded = !cell.classList.contains("is-expanded");
+    cell.classList.toggle("is-expanded", expanded);
+
+    const runId = getRunId(cell);
+    if (runId) {
+      if (expanded) {
+        expandedRunIds.add(runId);
+      } else {
+        expandedRunIds.delete(runId);
+      }
+    }
+
+    syncRunInfoToggle(cell);
+  });
+
+  onHtmxSwap(
+    (target) =>
+      Boolean(
+        target.closest(".run-table") || target.querySelector(".run-table"),
+      ),
+    (targets) => {
+      targets.forEach((target) => updateRunInfoToggles(target));
+    },
+  );
+
+  document.addEventListener("shown.bs.collapse", (e) => {
+    if (e.target instanceof Element) {
+      updateRunInfoToggles(e.target);
+    }
+  });
+
+  document.addEventListener("change", (e) => {
+    if (
+      !(e.target instanceof Element) ||
+      !e.target.closest("#active-run-filters")
+    ) {
+      return;
+    }
+    const activeTbody = document.getElementById("active-tbody");
+    if (activeTbody) {
+      window.requestAnimationFrame(() => updateRunInfoToggles(activeTbody));
+    }
+  });
+
+  let resizeFrame = 0;
+  window.addEventListener("resize", () => {
+    if (resizeFrame !== 0) {
+      return;
+    }
+    resizeFrame = window.requestAnimationFrame(() => {
+      resizeFrame = 0;
+      updateRunInfoToggles(document);
+    });
   });
 }
 

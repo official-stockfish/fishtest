@@ -86,6 +86,11 @@ button.notifications:focus-visible {
     display: block;
   }
 
+  .run-table .run-info {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
   .run-table > tbody > tr:nth-of-type(odd) {
     background-color: var(--bs-table-striped-bg);
   }
@@ -1132,4 +1137,41 @@ input[type="checkbox"],
   .active-filter-row-all > .active-filter-all-check .form-check-label {
     white-space: nowrap;
   }
+}
+
+.run-table .run-info-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+.run-table .run-info.is-expanded .run-info-text {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
+
+.run-table .run-info-toggle {
+  display: inline-block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--bs-link-color);
+  font-size: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+.run-table .run-info-toggle:hover {
+  color: var(--bs-link-hover-color);
+  text-decoration: underline;
+}
+
+.run-table .run-info-toggle:focus-visible {
+  outline: 2px solid var(--bs-link-focus-color);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
