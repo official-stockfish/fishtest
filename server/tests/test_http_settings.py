@@ -1,17 +1,24 @@
 """Test HTTP settings parsing and derived runtime flags."""
 
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from fishtest.http import settings
 from fishtest.http.settings import (
+    AUTHENTICATION_SECRET,
+    CAPTCHA_SECRET,
+    GH_TOKEN,
     HTMX_INPUT_CHANGED_DELAY_MS,
+    SECRETS,
     TASK_SEMAPHORE_SIZE,
     THREADPOOL_TOKENS,
     UI_STATE_COOKIE_MAX_AGE_SECONDS,
     AppSettings,
     default_static_dir,
     env_int,
+    secret_value,
 )
 
 DEFAULT_ENV_VALUE = 17
@@ -77,3 +84,72 @@ class SettingsContractTests(unittest.TestCase):
             UI_STATE_COOKIE_MAX_AGE_SECONDS,
             60 * 60 * 24 * 400,
         )
+
+
+class SecretValueTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        settings._credential.cache_clear()
+        self.addCleanup(settings._credential.cache_clear)
+
+    def _value(self, environ):
+        with mock.patch.dict("os.environ", environ, clear=True):
+            return secret_value(CAPTCHA_SECRET)
+
+    def _write_credential(self, content):
+        (self.directory / CAPTCHA_SECRET.credential).write_text(
+            content, encoding="utf-8"
+        )
+
+    def test_credential_takes_precedence_over_variable(self):
+        self._write_credential("from-credential\n")
+        value = self._value(
+            {
+                "CREDENTIALS_DIRECTORY": str(self.directory),
+                CAPTCHA_SECRET.variable: "from-variable",
+            }
+        )
+        self.assertEqual(value, "from-credential")
+
+    def test_absent_credential_falls_back_to_variable(self):
+        value = self._value(
+            {
+                "CREDENTIALS_DIRECTORY": str(self.directory),
+                CAPTCHA_SECRET.variable: " from-variable ",
+            }
+        )
+        self.assertEqual(value, "from-variable")
+
+    def test_empty_credential_falls_back_to_variable(self):
+        self._write_credential("\n")
+        value = self._value(
+            {
+                "CREDENTIALS_DIRECTORY": str(self.directory),
+                CAPTCHA_SECRET.variable: "from-variable",
+            }
+        )
+        self.assertEqual(value, "from-variable")
+
+    def test_variable_without_credentials_directory(self):
+        self.assertEqual(
+            self._value({CAPTCHA_SECRET.variable: "from-variable"}),
+            "from-variable",
+        )
+
+    def test_no_credential_and_no_variable_is_empty(self):
+        self.assertEqual(
+            self._value({"CREDENTIALS_DIRECTORY": str(self.directory)}),
+            "",
+        )
+
+    def test_credentials_share_the_unit_import_prefix(self):
+        # The unit imports the optional credentials with one glob, fishtest.*.
+        self.assertEqual(
+            set(SECRETS), {AUTHENTICATION_SECRET, CAPTCHA_SECRET, GH_TOKEN}
+        )
+        names = [secret.credential for secret in SECRETS]
+        self.assertEqual(len(set(names)), len(names))
+        for name in names:
+            self.assertTrue(name.startswith("fishtest."), name)

@@ -60,6 +60,7 @@ from fishtest.http.settings import (
     ACTIONS_PAGE_SIZE,
     API_TOKEN_DEFAULT_LIFETIME_DAYS,
     API_TOKEN_LIFETIMES_DAYS,
+    CAPTCHA_SECRET,
     CONTRIBUTORS_MAX_ALL,
     CONTRIBUTORS_PAGE_SIZE,
     FINISHED_FILTER_MAX_COUNT_ANON,
@@ -79,6 +80,7 @@ from fishtest.http.settings import (
     USER_MANAGEMENT_PAGE_SIZE,
     WORKERS_MAX_ALL,
     WORKERS_PAGE_SIZE,
+    secret_value,
 )
 from fishtest.http.template_helpers import (
     build_contributors_rows,
@@ -968,7 +970,7 @@ def signup(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # noqa:
             request.session.flash(error, "error")
         return signup_context
 
-    secret = os.environ.get("FISHTEST_CAPTCHA_SECRET", "").strip()
+    secret = secret_value(CAPTCHA_SECRET)
     captcha_response = _form_string_value(
         request.POST,
         "g-recaptcha-response",

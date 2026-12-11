@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 # Threadpool and scheduling-throttle constants.
@@ -128,6 +129,49 @@ def default_static_dir() -> Path:
 
     # Package-relative resolution works for both source checkouts and wheels.
     return Path(__file__).resolve().parents[1] / "static"
+
+
+@dataclass(frozen=True, slots=True)
+class Secret:
+    """Name a secret's systemd credential and its environment variable."""
+
+    credential: str
+    variable: str
+
+
+# Details: docs/deployment.md (section: "Secrets").
+AUTHENTICATION_SECRET = Secret(
+    "fishtest.authentication-secret",
+    "FISHTEST_AUTHENTICATION_SECRET",
+)
+CAPTCHA_SECRET = Secret("fishtest.captcha-secret", "FISHTEST_CAPTCHA_SECRET")
+GH_TOKEN = Secret("fishtest.gh-token", "GH_TOKEN")
+SECRETS = (AUTHENTICATION_SECRET, CAPTCHA_SECRET, GH_TOKEN)
+
+
+def secret_value(secret: Secret) -> str:
+    """Return a secret from its systemd credential, else from its variable.
+
+    systemd writes each credential of the unit to a file in the directory that
+    ``CREDENTIALS_DIRECTORY`` names. An absent or empty credential falls back to
+    the variable. Return an empty string when neither holds a value.
+    """
+    directory = os.environ.get("CREDENTIALS_DIRECTORY", "")
+    if directory:
+        value = _credential(directory, secret.credential)
+        if value:
+            return value
+    return os.environ.get(secret.variable, "").strip()
+
+
+@cache
+def _credential(directory: str, name: str) -> str:
+    # A unit's credentials are fixed when it starts, so one read serves the
+    # process: password_stamp() asks for the signing secret on each request.
+    try:
+        return (Path(directory) / name).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
 
 
 @dataclass(frozen=True, slots=True)

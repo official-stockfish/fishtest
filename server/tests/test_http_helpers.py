@@ -10,11 +10,12 @@ import test_support
 from starlette.responses import Response
 
 from fishtest.api import WORKER_API_PATHS
-from fishtest.app import _require_single_worker_on_primary
+from fishtest.app import _require_secrets, _require_single_worker_on_primary
 from fishtest.http import cookie_session, jinja
+from fishtest.http import settings as http_settings
 from fishtest.http.errors import _WORKER_API_PATHS
 from fishtest.http.middleware import _get_blocked_cached
-from fishtest.http.settings import AppSettings
+from fishtest.http.settings import AUTHENTICATION_SECRET, GH_TOKEN, AppSettings
 from fishtest.http.template_helpers import build_tasks_rows, tests_run_setup
 from fishtest.http.ui_pipeline import apply_http_cache
 
@@ -117,6 +118,21 @@ class CookieSessionTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 cookie_session._secret_key()
 
+    def test_secret_from_credential(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "fishtest.authentication-secret").write_text(
+                test_support.TEST_AUTHENTICATION_SECRET + "\n", encoding="utf-8"
+            )
+            with mock.patch.dict(
+                os.environ,
+                {"CREDENTIALS_DIRECTORY": directory},
+                clear=True,
+            ):
+                self.assertEqual(
+                    cookie_session._secret_key(),
+                    test_support.TEST_AUTHENTICATION_SECRET,
+                )
+
     def test_insecure_dev_fallback(self):
         with mock.patch.dict(
             os.environ,
@@ -125,10 +141,31 @@ class CookieSessionTests(unittest.TestCase):
         ):
             self.assertEqual(cookie_session._secret_key(), "insecure-dev-secret")
 
+    def test_short_secret_requires_opt_in(self):
+        short = test_support.TEST_AUTHENTICATION_SECRET[:-1]
+        with mock.patch.dict(
+            os.environ,
+            {"FISHTEST_AUTHENTICATION_SECRET": short},
+            clear=True,
+        ):
+            with self.assertRaises(cookie_session.MissingAuthenticationSecretError):
+                cookie_session._secret_key()
+
+    def test_insecure_dev_takes_a_short_secret(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "FISHTEST_AUTHENTICATION_SECRET": "1",
+                cookie_session.INSECURE_DEV_ENV: "1",
+            },
+            clear=True,
+        ):
+            self.assertEqual(cookie_session._secret_key(), "1")
+
     def test_session_middleware_trims_flashes(self):
         with mock.patch.dict(
             os.environ,
-            {"FISHTEST_AUTHENTICATION_SECRET": "test-secret"},
+            {"FISHTEST_AUTHENTICATION_SECRET": test_support.TEST_AUTHENTICATION_SECRET},
             clear=True,
         ):
             _FastAPI, TestClient = test_support.require_fastapi()
@@ -232,6 +269,54 @@ class TestsRunSetupRobustnessTests(unittest.TestCase):
         self.assertEqual(setup["pt_branch"], "")
         self.assertEqual(setup["pt_signature"], "")
         self.assertEqual(setup["latest_bench"], "789012")
+
+
+class RequireSecretsTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        http_settings._credential.cache_clear()
+        self.addCleanup(http_settings._credential.cache_clear)
+
+    def _require(self, environ):
+        environ = {"CREDENTIALS_DIRECTORY": str(self.directory), **environ}
+        with mock.patch.dict(os.environ, environ, clear=True):
+            _require_secrets()
+
+    def test_blank_signing_credential_stops_the_start(self):
+        (self.directory / AUTHENTICATION_SECRET.credential).write_text(
+            " \n", encoding="utf-8"
+        )
+        with self.assertRaises(cookie_session.MissingAuthenticationSecretError):
+            self._require({})
+
+    def test_undecodable_credential_stops_the_start(self):
+        (self.directory / GH_TOKEN.credential).write_bytes(b"\xff\xfe")
+        with self.assertRaises(UnicodeDecodeError):
+            self._require(
+                {
+                    AUTHENTICATION_SECRET.variable: test_support.TEST_AUTHENTICATION_SECRET
+                }
+            )
+
+    def test_short_signing_credential_stops_the_start(self):
+        # The credential holds one, so the variable is not read.
+        (self.directory / AUTHENTICATION_SECRET.credential).write_text(
+            "1\n", encoding="utf-8"
+        )
+        with self.assertRaises(cookie_session.MissingAuthenticationSecretError):
+            self._require(
+                {
+                    AUTHENTICATION_SECRET.variable: test_support.TEST_AUTHENTICATION_SECRET
+                }
+            )
+
+    def test_signing_credential_alone_starts(self):
+        (self.directory / AUTHENTICATION_SECRET.credential).write_text(
+            test_support.TEST_AUTHENTICATION_SECRET + "\n", encoding="utf-8"
+        )
+        self._require({})
 
 
 class RuntimeInvariantTests(unittest.TestCase):

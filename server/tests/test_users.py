@@ -1,7 +1,9 @@
 # ruff: noqa: ANN201, ANN206, B904, D100, D101, D102, E501, EM102, INP001, PLC0415, PT009, S105, TRY003
 """Test auth, session, and shared user-facing smoke routes."""
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -233,6 +235,49 @@ class TestUsers(UiUserTestCase):
         created_user = self.rundb.userdb.get_user(signup_username)
         self.assertIsNotNone(created_user)
         self.assertEqual(created_user["tests_repo"], self.tests_repo)
+
+    def test_signup_sends_the_captcha_credential(self):
+        response = self.client.get("/signup")
+        self.assertEqual(response.status_code, 200)
+        csrf = test_support.extract_csrf_token(response.text)
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "fishtest.captcha-secret").write_text(
+                "credential-secret\n", encoding="utf-8"
+            )
+            with (
+                patch.dict(
+                    "os.environ",
+                    {
+                        "CREDENTIALS_DIRECTORY": directory,
+                        "FISHTEST_CAPTCHA_SECRET": "variable-secret",
+                    },
+                    clear=False,
+                ),
+                patch(
+                    "fishtest.views.requests.post",
+                    return_value=type(
+                        "_CaptchaResponse",
+                        (),
+                        {"json": staticmethod(lambda: {"success": False})},
+                    )(),
+                ) as post,
+            ):
+                response = self.client.post(
+                    "/signup",
+                    data={
+                        "username": "TestCaptchaCredentialUser",
+                        "password": self.signup_password,
+                        "password2": self.signup_password,
+                        "email": "captcha-credential-test@user.net",
+                        "tests_repo": self.tests_repo,
+                        "g-recaptcha-response": "captcha-ok",
+                        "csrf_token": csrf,
+                    },
+                    follow_redirects=False,
+                )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(post.call_args.kwargs["data"]["secret"], "credential-secret")
+        self.assertIsNone(self.rundb.userdb.get_user("TestCaptchaCredentialUser"))
 
     def test_signup_rejects_too_long_password(self):
         long_password = "A1!a" * 20

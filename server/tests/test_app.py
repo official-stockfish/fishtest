@@ -133,6 +133,31 @@ class TestHttpApp(unittest.TestCase):
             refresh_master_sha=False,
         )
 
+    def test_startup_stops_without_a_cookie_signing_secret(self):
+        import fishtest.app as app_module
+        from fishtest.http.cookie_session import MissingAuthenticationSecretError
+        from fishtest.http.settings import AppSettings
+
+        _FastAPI, TestClient = test_support.require_fastapi()
+
+        settings = AppSettings(port=8001, primary_port=8000, is_primary_instance=False)
+        run_db = mock.Mock()
+
+        with (
+            mock.patch.dict("os.environ", {}, clear=True),
+            mock.patch.object(app_module, "RunDb", run_db),
+            mock.patch.object(
+                app_module.AppSettings,
+                "from_env",
+                return_value=settings,
+            ),
+        ):
+            app = app_module.create_app()
+            with self.assertRaises(MissingAuthenticationSecretError), TestClient(app):
+                pass
+
+        run_db.assert_not_called()
+
     def test_openapi_url_enables_non_empty_schema_paths(self):
         import fishtest.app as app_module
         from fishtest.http.settings import AppSettings
