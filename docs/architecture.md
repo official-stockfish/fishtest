@@ -81,7 +81,7 @@ http/
 |-- middleware.py            -- Pure ASGI middleware (5 middleware classes)
 |-- open_graph.py            -- Open Graph metadata for shared links
 |-- session_middleware.py    -- FishtestSessionMiddleware (itsdangerous cookie signing)
-|-- settings.py              -- AppSettings (environment variable parsing)
+|-- settings.py              -- AppSettings (environment variable and secret parsing)
 |-- template_helpers.py      -- Jinja2 filters and global functions
 |-- template_renderer.py     -- Template rendering helper (render_template_to_response)
 |-- ui_cookies.py            -- Browser-readable UI preference cookies

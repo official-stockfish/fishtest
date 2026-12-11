@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal
 
+from fishtest.http.settings import AUTHENTICATION_SECRET, secret_value
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -23,31 +25,39 @@ SESSION_COOKIE_NAME: Final[str] = "fishtest_session"
 SESSION_STAMP_KEY: Final[str] = "password_stamp"
 DEFAULT_SAMESITE: Final[Literal["lax", "strict", "none"]] = "lax"
 INSECURE_DEV_ENV: Final[str] = "FISHTEST_INSECURE_DEV"
+# The shortest cookie signing secret outside development mode.
+# Details: docs/deployment.md (section: "Secrets").
+AUTHENTICATION_SECRET_MIN_LENGTH: Final[int] = 32
 
 
 class MissingAuthenticationSecretError(RuntimeError):
-    """Raised when the authentication secret is missing and insecure mode is off."""
+    """Raised outside insecure mode for a missing or short authentication secret."""
 
     def __init__(self, env_name: str) -> None:
         """Create a MissingAuthenticationSecretError for the given env var name."""
         message = (
-            "Missing FISHTEST_AUTHENTICATION_SECRET "
-            f"(set {env_name}=1 to allow insecure dev fallback)."
+            f"The {AUTHENTICATION_SECRET.credential} credential and "
+            f"{AUTHENTICATION_SECRET.variable} hold no secret of "
+            f"{AUTHENTICATION_SECRET_MIN_LENGTH} characters or more (generate one "
+            f"with: openssl rand -hex 32; or set {env_name}=1 to allow insecure "
+            "dev fallback)."
         )
         super().__init__(message)
 
 
 def _secret_key() -> str:
-    """Return the application secret used for cookie signing."""
-    value = os.environ.get("FISHTEST_AUTHENTICATION_SECRET", "").strip()
-    if not value:
-        insecure = os.environ.get(INSECURE_DEV_ENV, "").strip().lower()
-        if insecure in {"1", "true", "yes", "on"}:
-            value = "insecure-dev-secret"
-        else:
-            env_name = INSECURE_DEV_ENV
-            raise MissingAuthenticationSecretError(env_name)
-    return value
+    """Return the application secret used for cookie signing.
+
+    Development mode also takes a short secret, and replaces a missing one with
+    the insecure fallback.
+    """
+    value = secret_value(AUTHENTICATION_SECRET)
+    if len(value) >= AUTHENTICATION_SECRET_MIN_LENGTH:
+        return value
+    insecure = os.environ.get(INSECURE_DEV_ENV, "").strip().lower()
+    if insecure in {"1", "true", "yes", "on"}:
+        return value or "insecure-dev-secret"
+    raise MissingAuthenticationSecretError(INSECURE_DEV_ENV)
 
 
 def session_secret_key() -> str:
@@ -189,6 +199,7 @@ def is_https(request: Request) -> bool:
 
 
 __all__ = [
+    "AUTHENTICATION_SECRET_MIN_LENGTH",
     "DEFAULT_SAMESITE",
     "INSECURE_DEV_ENV",
     "SESSION_COOKIE_NAME",

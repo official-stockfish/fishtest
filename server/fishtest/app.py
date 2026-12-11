@@ -4,6 +4,8 @@ Expose the production entrypoint ``uvicorn fishtest.app:app`` and manage
 application-level orchestration:
 
 - wrap ``RunDb`` in lifespan startup and shutdown,
+- stop the start without a cookie signing secret of 32 characters or more,
+  or on a credential it cannot read,
 - enforce primary-instance safety checks,
 - install middleware and error handlers,
 - mount static assets and register routers.
@@ -45,9 +47,11 @@ from fishtest.http.middleware import (
 )
 from fishtest.http.session_middleware import FishtestSessionMiddleware
 from fishtest.http.settings import (
+    SECRETS,
     THREADPOOL_TOKENS,
     AppSettings,
     default_static_dir,
+    secret_value,
 )
 from fishtest.rundb import RunDb
 from fishtest.views import router as views_router
@@ -129,6 +133,18 @@ def _load_legacy_usernames(kvstore: KeyValueStore) -> set[str]:
         return {name for index, name in enumerate(stored) if (index,) not in rejected}
 
 
+def _require_secrets() -> None:
+    """Read every secret, and require the cookie signing secret.
+
+    systemd starts an instance whose credential is empty, and the server reads
+    a credential on first use. Reading them here stops the start, with the
+    credential's error, instead of failing each request.
+    """
+    for secret in SECRETS:
+        secret_value(secret)
+    session_secret_key()
+
+
 def _require_single_worker_on_primary(settings: AppSettings) -> None:
     if not settings.is_primary_instance:
         return
@@ -165,6 +181,7 @@ def create_app() -> FastAPI:
         limiter = current_default_thread_limiter()
         limiter.total_tokens = THREADPOOL_TOKENS
 
+        _require_secrets()
         _require_single_worker_on_primary(settings)
 
         rundb = await run_in_threadpool(

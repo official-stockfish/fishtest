@@ -95,9 +95,13 @@ def require_fastapi() -> tuple[Any, Any]:
         )
 
 
+# A cookie signing secret of the shortest length the server takes.
+TEST_AUTHENTICATION_SECRET = "test-secret-0123456789abcdef0123"
+
+
 def build_test_app(*, rundb: Any, include_api: bool, include_views: bool):
     """Create a minimal FastAPI app wired like production (minus lifespan)."""
-    os.environ.setdefault("FISHTEST_AUTHENTICATION_SECRET", "test-secret")
+    os.environ.setdefault("FISHTEST_AUTHENTICATION_SECRET", TEST_AUTHENTICATION_SECRET)
 
     FastAPI, _TestClient = require_fastapi()
 

@@ -1,4 +1,3 @@
-import os
 import time
 from pathlib import Path
 from typing import Protocol, TypedDict
@@ -7,6 +6,7 @@ from urllib.parse import urlparse
 import requests
 from valgebra import intersection
 
+from fishtest.http.settings import GH_TOKEN, secret_value
 from fishtest.lru_cache import LRUCache, lru_cache
 from fishtest.schemas import REPORT_LIMIT, github_api_cache_schema, open_record
 from fishtest.schemas import sha as sha_schema
@@ -119,8 +119,9 @@ def call(url, *args, _method="GET", _ignore_rate_limit=False, **kwargs):
         raise Exception(r"Rate limit more than 50% consumed.")
 
     headers = kwargs.pop("headers", {})
-    if "GH_TOKEN" in os.environ:
-        headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+    token = secret_value(GH_TOKEN)
+    if token:
+        headers["Authorization"] = "Bearer " + token
 
     # GitHub occasionally drops connections (RemoteDisconnected), times out, or
     # returns transient server errors (502/503/504). A single bounded retry for

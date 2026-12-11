@@ -5,7 +5,9 @@ import io
 import json
 import os
 import re
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import requests
@@ -418,6 +420,46 @@ class GitHubApiRetryTests(unittest.TestCase):
 
         self.assertEqual(r.status_code, 200)
         self.assertEqual(call_count, 2)
+
+
+class GitHubApiTokenTests(unittest.TestCase):
+    def _authorization(self, environ):
+        response = requests.Response()
+        response.status_code = 200
+        response.headers = {"X-RateLimit-Resource": "test"}
+        old_initialized = gh._api_initialized
+        try:
+            gh._api_initialized = True
+            with (
+                mock.patch.dict(os.environ, environ, clear=True),
+                mock.patch(
+                    "fishtest.github_api.requests.request",
+                    return_value=response,
+                ) as req,
+            ):
+                gh.call("https://api.github.com/rate_limit", timeout=0.01)
+        finally:
+            gh._api_initialized = old_initialized
+        return req.call_args.kwargs["headers"].get("Authorization")
+
+    def test_call_sends_the_token_credential(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "fishtest.gh-token").write_text(
+                "credential-token\n", encoding="utf-8"
+            )
+            authorization = self._authorization(
+                {"CREDENTIALS_DIRECTORY": directory, "GH_TOKEN": "variable-token"}
+            )
+        self.assertEqual(authorization, "Bearer credential-token")
+
+    def test_call_sends_the_token_variable(self):
+        self.assertEqual(
+            self._authorization({"GH_TOKEN": "variable-token"}),
+            "Bearer variable-token",
+        )
+
+    def test_call_sends_no_empty_token(self):
+        self.assertIsNone(self._authorization({"GH_TOKEN": ""}))
 
 
 if __name__ == "__main__":

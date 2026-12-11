@@ -130,7 +130,9 @@ class TestHttpMiddleware(unittest.TestCase):
 
         from fishtest.http.cookie_session import SESSION_COOKIE_NAME, session_secret_key
 
-        os.environ.setdefault("FISHTEST_AUTHENTICATION_SECRET", "test-secret")
+        os.environ.setdefault(
+            "FISHTEST_AUTHENTICATION_SECRET", test_support.TEST_AUTHENTICATION_SECRET
+        )
 
         userdb = _UserDbStub(blocked_username="test_blocked_user")
         rundb = _RunDbStub(userdb=userdb)

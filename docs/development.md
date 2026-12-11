@@ -71,7 +71,7 @@ The following subset is relevant during development:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `FISHTEST_INSECURE_DEV` | -- | `1`, `true`, `yes` or `on` to use the insecure fallback signing secret |
-| `FISHTEST_AUTHENTICATION_SECRET` | -- | The cookie signing secret, in place of the insecure fallback |
+| `FISHTEST_AUTHENTICATION_SECRET` | -- | The cookie signing secret, in place of the insecure fallback; 32 characters or more outside development mode |
 | `FISHTEST_CAPTCHA_SECRET` | -- | reCAPTCHA secret key; `/signup` refuses every signup without it |
 | `OPENAPI_URL` | (empty) | Set to `/openapi.json` to enable `/docs` and `/redoc` |
 | `MCP_PATH` | (empty) | Set to a path such as `/mcp` to serve the read-only MCP endpoint there, for requests naming a local host or the host of `FISHTEST_URL` |
