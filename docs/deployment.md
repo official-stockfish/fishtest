@@ -392,8 +392,8 @@ File: `/etc/nginx/conf.d/default.conf`
 
 This file replaces the stock nginx `default.conf`. It owns the
 `default_server` designation for both ports 80 and 443, handling
-infrastructure concerns (redirects, monitoring, and unknown-hostname
-rejection) so that named vhosts stay focused on application routing.
+infrastructure concerns (redirects and unknown-hostname rejection) so that
+named vhosts stay focused on application routing.
 
 ```nginx
 # A request that may carry a credential: anything but a bare GET or HEAD, so a
@@ -404,7 +404,7 @@ map "$request_method:$http_authorization" $credential_in_clear {
     default  1;
 }
 
-# --- HTTP catch-all ---
+# --- HTTP catch-all: no route, every request goes to HTTPS ---
 server {
     listen      80 default_server backlog=16384;
     listen [::]:80 default_server backlog=16384;
@@ -412,22 +412,13 @@ server {
 
     server_tokens off;
 
-    # Monitoring (localhost only)
-    location = /nginx_status {
-        stub_status  on;
-        allow        127.0.0.1;
-        allow        ::1;
-        deny         all;
-    }
-
-    # Everything else -> HTTPS (permanent redirect, preserves method)
     location / {
         # A credential sent here crossed the network in clear. Refuse it: a
         # redirect would let the client keep sending it on every request.
         if ($credential_in_clear) {
             return 403;
         }
-        return 308 https://$host$request_uri;
+        return 301 https://$host$request_uri;
     }
 }
 
@@ -451,6 +442,13 @@ or a worker's password in its body. A script follows a redirect on every
 request and keeps no HSTS state, so a client or a worker set up with `http://`
 would send its credential in clear each time and still work; refused, it fails
 at once.
+
+Port 80 serves no route. Any other request is redirected to the same URL over
+HTTPS, on the same host, as HSTS preloading requires. Only GET and HEAD reach
+the redirect, so `301` keeps the method. certbot's nginx authenticator answers
+the HTTP-01 challenge on port 80: it copies this server block for the domain
+and adds an exact-match location for the challenge path, which takes
+precedence over `location /`.
 
 `backlog=16384` on the `default_server` listen directives sets the kernel TCP
 listen queue for the shared socket. All server blocks on the same address:port
@@ -567,6 +565,17 @@ server {
         etag        on;
         expires     1y;
         add_header  Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    # nginx's own counters, for this host only: open connections by state, and
+    # the connections and requests since nginx started. Every site of the host
+    # is counted.
+    location = /__nginx_status {
+        allow       127.0.0.1;
+        allow       ::1;
+        deny        all;
+        access_log  off;
+        stub_status;
     }
 
     location /nn/ {
@@ -737,6 +746,16 @@ The named vhost does **not** use `default_server` -- that designation belongs
 exclusively to the catch-all in `default.conf`. This separation ensures
 correct SNI-based certificate selection when multiple vhosts share one IP
 on both IPv4 and IPv6.
+
+`/__nginx_status` answers only a request from the host itself. The vhost
+answers only its own name, so reach it on the loopback address:
+
+```bash
+curl -s --resolve SERVER_NAME:443:127.0.0.1 https://SERVER_NAME/__nginx_status
+```
+
+`handled` below `accepts` means a resource limit, such as
+`worker_connections`, turned connections away.
 
 ### Neural network CDN (`CDN_HOSTNAME`)
 
