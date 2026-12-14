@@ -35,9 +35,9 @@ dependencies = [
     "requests>=2.34.2",
     "scipy>=1.18.1",
     "uvicorn>=0.57.0",
-    "valgebra>=0.0.39,<0.0.40",
-    "valgebra-jsonschema>=0.0.13,<0.0.14",
-    "valgebra-planning[mcp]>=0.0.15,<0.0.16",
+    "valgebra>=0.0.40,<0.0.41",
+    "valgebra-jsonschema>=0.0.14,<0.0.15",
+    "valgebra-planning[mcp]>=0.0.16,<0.0.17",
     "zxcvbn>=4.5.0",
 ]
 
