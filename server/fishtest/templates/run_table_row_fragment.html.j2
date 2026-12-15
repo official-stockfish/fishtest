@@ -93,6 +93,15 @@
   </td>
 
   <td class="run-info">
-    {{ row.info_html }}
+    {% if row.info_html %}
+      <div class="run-info-text">{{ row.info_html }}</div>
+      <button
+        type="button"
+        class="run-info-toggle"
+        aria-expanded="false"
+        aria-label="Show full description"
+        hidden
+      >[...]</button>
+    {% endif %}
   </td>
 </tr>
