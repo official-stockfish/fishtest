@@ -93,8 +93,11 @@ def implies(condition, then, otherwise=anything):
 
     The union of two intersections: a value either matches the condition and
     must then satisfy the consequent, or fails the condition and must satisfy
-    the alternative.
+    the alternative. With no alternative the set is "outside the condition, or
+    in the consequent", which asks the condition once of every value.
     """
+    if otherwise is anything:
+        return union(complement(condition), then)
     return union(
         intersection(condition, then),
         intersection(complement(condition), otherwise),
