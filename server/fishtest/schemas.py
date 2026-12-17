@@ -314,9 +314,8 @@ uuid = Validator(
 )
 country_code = Validator(Annotated[str, Regex(r"[A-Z][A-Z]")])
 
-epd_file = Validator(Annotated[str, Regex(r".*\.epd")])
-pgn_file = Validator(Annotated[str, Regex(r".*\.pgn")])
-book = epd_file | pgn_file
+# One pattern for both formats, since a mapping keyed by it asks it of each key.
+book = Validator(Annotated[str, Regex(r".*\.(epd|pgn)")])
 
 residual_color = Validator(Literal["green", "yellow", "red"])
 

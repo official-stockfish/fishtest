@@ -186,10 +186,12 @@ Core rules:
     drops every entry the report names.
 - A mapping clause's key is a type, a `Literal`, or a `str` narrowed by a
     pattern or a length. Key a mapping of run ids by the pattern itself,
-    `{run_id: V}`, and a relation reads its keys. A key narrowed any other way,
-    such as an address a predicate checks, is refused where it is written:
-    write `{str: V}` and check the key shape beside the mapping with the
-    `keys_in` recipe, where only the key constraint is opaque to a relation.
+    `{run_id: V}`, and a relation reads its keys. Keys that take one value schema
+    are one pattern, as `book` is, not a union of patterns, since each key is
+    matched against every one. A key narrowed any other way, such as an address a
+    predicate checks, is refused where it is written: write `{str: V}` and check
+    the key shape beside the mapping with the `keys_in` recipe, where only the
+    key constraint is opaque to a relation.
 - Opening a keyed mapping frees every key its clauses leave. Where a tolerant
     reader must keep the keys, open the values instead: `{book: V.open()}`.
 - `Regex` matches the whole string on the Rust engine, whose dialect is close
