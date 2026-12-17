@@ -126,10 +126,12 @@ uv lock
 After any dependency change, commit both the modified `pyproject.toml` and
 the updated `uv.lock`.
 
-`server/pyproject.toml` holds valgebra below its next minor release. A 0.0.x
-minor of valgebra can change which schemas build, so
-`uv lock --upgrade-package valgebra` stays within the current minor, and taking
-the next one raises both bounds and runs the server tests on it.
+`server/pyproject.toml` holds valgebra, valgebra-jsonschema and
+valgebra-planning each below its next minor release. A 0.0.x minor can change
+which schemas build, so `uv lock --upgrade-package valgebra` stays within the
+current minor, and taking the next one raises both bounds and runs the server
+tests on it. Each companion package names the lowest valgebra it runs on, so a
+companion's next minor can need valgebra's.
 
 ### Pre-commit hooks
 

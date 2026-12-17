@@ -1636,6 +1636,37 @@ return run
             ],
         )
 
+    def test_the_planner_guards_an_unchecked_run_id_for_the_tool_it_calls(self):
+        # A string that may be no run id is tested into the argument of the
+        # call made on it, though other tools take the same ids.
+        task = read_task(
+            "a run", {"run_id": {"type": "string"}}, mcp_contracts.RUN_SUMMARY
+        )
+        planned = plan(CONTRACTS, task)
+        self.assertEqual(
+            render(planned.program),
+            "if run_id in get_run.run_id:\n"
+            "    try:\n        c1 = get_run(run_id=run_id)\n"
+            "    except ToolError:\n        stop(run_id)\n"
+            "    return c1\nelse:\n    stop(run_id)",
+        )
+
+    def test_the_planner_asks_a_second_tool_where_the_first_refuses(self):
+        # get_elo refuses a tune and get_spsa any other run, so a program for
+        # either answer calls the second in the first one's error block.
+        goal = {"anyOf": [_output("get_elo"), _output("get_spsa")]}
+        task = read_task(
+            "what a run found", {"run_id": mcp_contracts.RUN_ID}, goal, reads=["run_id"]
+        )
+        planned = plan(CONTRACTS, task)
+        self.assertEqual(
+            render(planned.program),
+            "try:\n    c1 = get_elo(run_id=run_id)\nexcept ToolError:\n"
+            "    try:\n        c1 = get_spsa(run_id=run_id)\n"
+            "    except ToolError:\n        stop(run_id)\n"
+            "    return c1\nreturn c1",
+        )
+
     def test_a_refutation_shows_the_least_value_outside_an_argument(self):
         source = """
 run = get_run(run_id=run_id)
