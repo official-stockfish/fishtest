@@ -164,6 +164,12 @@ Core rules:
     `settled | Validator(Annotated[str, complement(settled), at.Predicate(rule)])`.
     The complement is what orders the two: a union asks its branches in an order
     of its own.
+- Write a union of documents that one field tells apart as plain records, each
+    pinning that field to its own literal. valgebra then reads the field once and
+    walks the one record it names, and a refusal reports that record's fields. A
+    branch that is an `intersection` is no record and loses both for the whole
+    union, so state a rule over one branch beside the union, under the branch's
+    name, as `action_schema` does: `implies(open_record({"action": name}), rule)`.
 - Write a predicate as a named function. A refusal names the rule by its
     qualified name, `expected a passing is_legacy_username`, where a lambda
     reads `<lambda>`. A rule that can say what is wrong raises with that

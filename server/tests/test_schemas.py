@@ -1229,6 +1229,43 @@ class TestSchemaAlgebra(unittest.TestCase):
         for left, right in combinations(branches, 2):
             self.assertTrue(intersection(left, right).is_empty(), f"{left!r}")
 
+    def test_every_action_branch_is_a_record_under_its_own_name(self):
+        # valgebra reads a union of records by the tag they share only where
+        # every branch is a record, so a rule over one action's keys stands
+        # beside the union rather than in its branch.
+        for branch in s.action_branches:
+            self.assertIsInstance(branch, dict)
+        self.assertEqual(
+            sorted(branch["action"] for branch in s.action_branches),
+            sorted(ACTION_NAMES),
+        )
+
+    def test_an_action_rule_binds_the_action_it_names(self):
+        # The rules stand beside the union, each under one action's name: the
+        # keys of a stop or a log are held to its own rule, and no other
+        # action's to either.
+        base = {"_id": OID, "time": 1.0, "username": "user00"}
+        stop = {**base, "action": "stop_run", **ACTION_WITNESSES["stop_run"]}
+        log = {**base, "action": "worker_log", **ACTION_WITNESSES["worker_log"]}
+        message = {**base, "action": "log_message", "message": "m"}
+        for admitted in (
+            stop,
+            {**stop, "worker": LONG_WORKER, "task_id": 0},
+            log,
+            {**log, **RUN_REF},
+            {**log, **RUN_REF, "task_id": 0},
+            {**message, "worker": LONG_WORKER},
+        ):
+            s.action_schema.validate(admitted)
+        for refused in (
+            {**stop, "worker": LONG_WORKER},
+            {**stop, "task_id": 0},
+            {**log, "run_id": RUN_ID},
+            {**log, "run": "patch-abcdef0"},
+            {**log, "task_id": 0},
+        ):
+            self.assertFalse(s.action_schema.is_valid(refused), repr(refused))
+
     def test_the_discriminant_selects_the_shape(self):
         # The branches are disjoint (see above): each pins its own "action",
         # and a document carries one. What this checks is that the name decides
@@ -1426,6 +1463,23 @@ class TestErrorModel(unittest.TestCase):
         error = caught.exception.errors[0]
         self.assertEqual(error["code"], "union_error")
         self.assertIn("str and a passing is_legacy_username", error["expected"])
+
+    def test_a_refused_action_reports_the_record_it_names(self):
+        # The tag names the record a document is read by, so the report is of
+        # that action's fields, and of no other branch's.
+        base = {"_id": OID, "time": 1.0, "username": "user00"}
+        stop = {**base, "action": "stop_run", **ACTION_WITNESSES["stop_run"]}
+        for document, code, path in (
+            ({**stop, "task_id": 0}, "missing_key", ("worker",)),
+            ({**stop, "message": 5}, "string_type", ("message",)),
+            ({**stop, "nn": "x"}, "extra_forbidden", ("nn",)),
+        ):
+            with self.assertRaises(ValidationError) as caught:
+                s.action_schema.validate(document)
+            self.assertEqual(
+                [(e["code"], e["path"]) for e in caught.exception.errors],
+                [(code, path)],
+            )
 
     def test_a_key_rule_reads_only_a_mapping_its_shape_admits(self):
         # A meet asks its predicate only of a value its other members admit, so
