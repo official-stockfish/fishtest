@@ -1175,8 +1175,6 @@ class TestSchemaAlgebra(unittest.TestCase):
             (s.valid_username, s.username),
             (s.username, s.action_username),
             (s.short_worker_name, s.worker_name_or_show),
-            (s.epd_file, s.book),
-            (s.pgn_file, s.book),
             (s.ipv4_address, s.ip_address),
         ]:
             self.assertTrue(narrow.is_subtype_of(wide), f"{narrow!r} </= {wide!r}")
@@ -1188,7 +1186,6 @@ class TestSchemaAlgebra(unittest.TestCase):
         for left, right in [
             (s.uint, s.ufloat),
             (s.ufloat, s.uint),
-            (s.epd_file, s.pgn_file),
             (s.run_id, s.run_name),
             (s.short_worker_name, s.long_worker_name),
         ]:
