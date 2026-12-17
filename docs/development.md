@@ -167,10 +167,11 @@ Core rules:
     of its own.
 - Write a union of documents that one field tells apart as plain records, each
     pinning that field to its own literal. valgebra then reads the field once and
-    walks the one record it names, and a refusal reports that record's fields. A
-    branch that is an `intersection` is no record and loses both for the whole
-    union, so state a rule over one branch beside the union, under the branch's
-    name, as `action_schema` does: `implies(open_record({"action": name}), rule)`.
+    walks the one record it names. A branch that is an `intersection` is no
+    record: the whole union is walked branch by branch, and a refused document of
+    that branch is reported against another branch's fields. State a rule over one
+    branch beside the union, under the branch's name, as `action_schema` does:
+    `implies(open_record({"action": name}), rule)`.
 - Write a predicate as a named function. A refusal names the rule by its
     qualified name, `expected a passing is_legacy_username`, where a lambda
     reads `<lambda>`. A rule that can say what is wrong raises with that
@@ -187,11 +188,11 @@ Core rules:
 - A mapping clause's key is a type, a `Literal`, or a `str` narrowed by a
     pattern or a length. Key a mapping of run ids by the pattern itself,
     `{run_id: V}`, and a relation reads its keys. Keys that take one value schema
-    are one pattern, as `book` is, not a union of patterns, since each key is
-    matched against every one. A key narrowed any other way, such as an address a
-    predicate checks, is refused where it is written: write `{str: V}` and check
-    the key shape beside the mapping with the `keys_in` recipe, where only the
-    key constraint is opaque to a relation.
+    are one pattern, as `book` is, not a union of patterns, since a union tries
+    its patterns one by one for each key. A key narrowed any other way, such as
+    an address a predicate checks, is refused where it is written: write
+    `{str: V}` and check the key shape beside the mapping with the `keys_in`
+    recipe, where only the key constraint is opaque to a relation.
 - Opening a keyed mapping frees every key its clauses leave. Where a tolerant
     reader must keep the keys, open the values instead: `{book: V.open()}`.
 - `Regex` matches the whole string on the Rust engine, whose dialect is close

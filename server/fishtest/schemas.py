@@ -46,7 +46,7 @@
 # deliberate here: the aggregate rules below can say which numbers disagree and
 # by how much, and the event log is the reader. A predicate with nothing to add
 # returns False. Either refusal names the predicate by its qualified name,
-# `expected a passing is_ip_address`, so every rule is a named function: a
+# `expected a passing is_legacy_username`, so every rule is a named function: a
 # lambda reads `<lambda>` and a closure carries its enclosing function's name.
 
 import copy
@@ -180,9 +180,9 @@ def open_record(fields):
 def list_of(count, element):
     """A list of exactly `count` items, each in `element`.
 
-    The native literal, `[element, element, ...]`, denotes the same set and
-    holds a schema for each position. One list under a length bound holds one
-    schema, so the walk reads every item in one loop.
+    The native literal of two items or more, `[element, element]`, denotes the
+    same set and holds a schema for each position. One list under a length bound
+    holds one schema, so the walk reads every item in one loop.
     """
     return Validator(Annotated[list[Annotated[object, element]], at.Len(count, count)])
 
