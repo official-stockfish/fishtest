@@ -410,6 +410,14 @@ class TestAlgebraRecipes(unittest.TestCase):
         self.assertTrue(either.is_valid({"a": False, "b": 2}))
         self.assertFalse(either.is_valid({"a": False, "b": 1}))
 
+    def test_list_of_is_the_fixed_length_list(self):
+        self.assertTrue(
+            s.list_of(3, s.uint).is_equivalent(Validator([s.uint, s.uint, s.uint]))
+        )
+        self.assertTrue(s.list_of(1, s.uint).is_valid([0]))
+        for value in ([], [0, 0], [-1], (0,)):
+            self.assertFalse(s.list_of(1, s.uint).is_valid(value), repr(value))
+
     def test_open_record_leaves_nested_records_closed(self):
         schema = s.open_record({"inner": {"x": 1}})
         self.assertTrue(schema.is_valid({"inner": {"x": 1}, "extra": "ok"}))
