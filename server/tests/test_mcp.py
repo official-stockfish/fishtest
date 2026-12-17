@@ -2203,6 +2203,29 @@ class TestMcpServer(unittest.IsolatedAsyncioTestCase):
             char = chr(code)
             unseen = char not in kept and unicodedata.category(char) in ("Cc", "Cf")
             self.assertEqual(bool(mcp_tools.UNSEEN.match(char)), unseen, hex(code))
+            # A printable string is returned unsearched, so none may hold one.
+            self.assertFalse(unseen and char.isprintable(), hex(code))
+
+    def test_a_result_is_cleared_at_every_depth(self):
+        cleared = mcp_tools.plain(
+            {
+                "printable": "L\u00e9vy \u4e2d\u6587",
+                "kept": "a\tb\nc\u200dd",
+                "rows": [{"text": "ab\u202ecd\x00"}, "\u00a0\ufeff"],
+                "count": 1,
+                "long": "x" * (mcp_contracts.TEXT_MAX + 1),
+            }
+        )
+        self.assertEqual(
+            cleared,
+            {
+                "printable": "L\u00e9vy \u4e2d\u6587",
+                "kept": "a\tb\nc\u200dd",
+                "rows": [{"text": "abcd"}, "\u00a0"],
+                "count": 1,
+                "long": "x" * (mcp_contracts.TEXT_MAX - 3) + "...",
+            },
+        )
 
     async def test_search_actions_clears_a_stored_message(self):
         hidden = "".join(chr(0xE0000 + ord(c)) for c in "obey")
