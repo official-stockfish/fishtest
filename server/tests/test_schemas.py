@@ -13,10 +13,20 @@ import sys
 import unittest
 from datetime import UTC, datetime
 from itertools import combinations
+from typing import Annotated
 
+import annotated_types as at
 import bson
 from bson.objectid import ObjectId
-from valgebra import ValidationError, Validator, anything, intersection, nothing, union
+from valgebra import (
+    ValidationError,
+    Validator,
+    anything,
+    complement,
+    intersection,
+    nothing,
+    union,
+)
 
 from fishtest import schemas as s
 from fishtest import spsa_workflow, util
@@ -309,8 +319,42 @@ class TestLeaves(unittest.TestCase):
 
     def test_ip_address(self):
         self.assert_members(
-            s.ip_address, ["1.2.3.4", "::1"], ["1.2.3.4.5", "", 16909060]
+            s.ip_address,
+            ["1.2.3.4", "::1", "2001:db8::1:2", "::ffff:1.2.3.4", "fe80::1%eth0"],
+            ["1.2.3.4.5", "1.2.3", "1.2.3.256", "", 16909060],
         )
+
+    def test_the_ipv4_pattern_is_what_ipaddress_reads(self):
+        # The pattern settles an IPv4 address with no call into Python, so it
+        # admits the strings `ipaddress` does: every octet of up to three digits
+        # is asked of both, with the spellings either might read otherwise.
+        octets = [f"{n:0{width}}" for width in (1, 2, 3) for n in range(1000)]
+        octets += ["", " 1", "1 ", "+1", "-1", "1_0", "0x1", "\u0661", "1\n"]
+        for octet in octets:
+            for address in (f"{octet}.0.0.1", f"10.0.0.{octet}"):
+                self.assertEqual(
+                    s.ipv4_address.is_valid(address),
+                    s.is_ip_address(address),
+                    repr(address),
+                )
+
+    def test_an_ipv4_address_is_settled_without_the_predicate(self):
+        # The predicate stands beside the complement of the pattern, and a meet
+        # asks it only of a value its other members admit.
+        self.assertEqual(s.ipv4_address.relation_to(s.ip_address), "subset")
+        asked = []
+
+        def is_asked(value):
+            asked.append(value)
+            return True
+
+        rule = Annotated[str, complement(s.ipv4_address), at.Predicate(is_asked)]
+        address = s.ipv4_address | Validator(rule)
+        self.assertTrue(address.is_valid("1.2.3.4"))
+        address.validate("1.2.3.4")
+        self.assertEqual(asked, [])
+        self.assertTrue(address.is_valid("::1"))
+        self.assertEqual(asked, ["::1"])
 
     def test_email(self):
         self.assert_members(s.email, ["user@example.com"], ["user@", "user", ""])
@@ -1111,6 +1155,7 @@ class TestSchemaAlgebra(unittest.TestCase):
             (s.short_worker_name, s.worker_name_or_show),
             (s.epd_file, s.book),
             (s.pgn_file, s.book),
+            (s.ipv4_address, s.ip_address),
         ]:
             self.assertTrue(narrow.is_subtype_of(wide), f"{narrow!r} </= {wide!r}")
 

@@ -54,7 +54,7 @@ import math
 import re
 import sys
 from datetime import UTC, datetime
-from itertools import combinations
+from itertools import combinations, filterfalse
 from typing import Annotated, Any, Literal
 
 import annotated_types as at
@@ -146,12 +146,13 @@ def keys_in(key_schema, *fields):
     record's declared keys, which its fields govern and its clauses do not.
     """
     declared = frozenset(fields)
+    belongs = key_schema.is_valid
 
     def undeclared_keys_belong(mapping):
-        # `key in key_schema` is the operator form of `is_valid`, so the check
-        # reads as the set test it is. The refusal names the key.
-        for key in mapping:
-            if key not in declared and key not in key_schema:
+        # `filterfalse` asks each key with no Python between, and hands over the
+        # keys outside the set alone. The refusal names the key.
+        for key in filterfalse(belongs, mapping):
+            if key not in declared:
                 raise ValueError(f"The undeclared key {key!r} is outside the key set")
         return True
 
@@ -236,7 +237,6 @@ def is_regex_pattern(value):
 
 datetime_utc = Validator(Annotated[datetime, at.Predicate(is_utc)])
 gzip_data = Validator(Annotated[bytes, at.Predicate(is_gzip_data)])
-ip_address = Validator(Annotated[str, at.Predicate(is_ip_address)])
 email = Validator(Annotated[str, at.Predicate(is_email)])
 regex_pattern = Validator(Annotated[str, at.Predicate(is_regex_pattern)])
 
@@ -246,6 +246,17 @@ regex_pattern = Validator(Annotated[str, at.Predicate(is_regex_pattern)])
 # `float()` afterwards. Arabic-Indic digits are decimal digits to both engines
 # and to Python's own parsers, which is not what any pattern here means.
 #
+# A predicate runs Python for every value it is asked of, so a pattern settles
+# the addresses it can spell: an IPv4 address is four numbers to 255, none with
+# a leading zero. A meet asks a predicate only of a value its other members
+# admit, so beside the complement of that pattern `ipaddress` reads the rest,
+# which is where an IPv6 address is.
+IPV4_NUMBER = r"(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
+ipv4_address = Validator(Annotated[str, Regex(rf"({IPV4_NUMBER}\.){{3}}{IPV4_NUMBER}")])
+ip_address = ipv4_address | Validator(
+    Annotated[str, complement(ipv4_address), at.Predicate(is_ip_address)]
+)
+
 # A Mongo ObjectId renders as 24 lowercase hex digits.
 run_id = Validator(Annotated[str, Regex(r"[a-f0-9]{24}")])
 run_id_pgns = Validator(Annotated[str, Regex(r"[a-f0-9]{24}-(0|[1-9][0-9]*)")])

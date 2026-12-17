@@ -157,6 +157,13 @@ Core rules:
     checker refuses a validator or a call there. The record is a `Validator`:
     a bare dict in the metadata is no constraint and is ignored. `keys_in`
     stands beside the mapping whose keys it reads the same way.
+- A predicate runs Python for every value it is asked of, where the rest of a
+    check is one walk in Rust. Where a marker spells part of the set, write that
+    part beside the predicate and ask the predicate only of what it leaves, as
+    `ip_address` does:
+    `settled | Validator(Annotated[str, complement(settled), at.Predicate(rule)])`.
+    The complement is what orders the two: a union asks its branches in an order
+    of its own.
 - Write a predicate as a named function. A refusal names the rule by its
     qualified name, `expected a passing is_legacy_username`, where a lambda
     reads `<lambda>`. A rule that can say what is wrong raises with that
