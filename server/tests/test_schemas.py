@@ -396,6 +396,20 @@ class TestAlgebraRecipes(unittest.TestCase):
         self.assertFalse(schema.is_valid({"a": True, "b": 2}))
         self.assertTrue(schema.is_valid({"a": False, "b": 2}))
 
+    def test_implies_without_an_alternative_admits_what_the_condition_leaves(self):
+        # With no alternative the rule is "outside the condition, or in the
+        # consequent", the set the two intersections with `anything` denote.
+        condition, then = s.has("a"), s.has("b")
+        spelled_out = union(
+            intersection(condition, then),
+            intersection(complement(condition), anything),
+        )
+        self.assertTrue(s.implies(condition, then).is_equivalent(spelled_out))
+        # An alternative binds the values outside the condition.
+        either = s.implies({"a": True}, {"b": 1}, {"b": 2}).open()
+        self.assertTrue(either.is_valid({"a": False, "b": 2}))
+        self.assertFalse(either.is_valid({"a": False, "b": 1}))
+
     def test_open_record_leaves_nested_records_closed(self):
         schema = s.open_record({"inner": {"x": 1}})
         self.assertTrue(schema.is_valid({"inner": {"x": 1}, "extra": "ok"}))
