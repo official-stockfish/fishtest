@@ -1667,6 +1667,27 @@ return run
             "    return c1\nreturn c1",
         )
 
+    def test_the_planner_reads_a_runs_sprt_verdict(self):
+        # The goal is the SPRT record, whose state is the verdict, or the run
+        # where it is no SPRT test: only a run get_run refuses is left open.
+        task = read_task(
+            "a run's SPRT verdict",
+            {"run_id": mcp_contracts.RUN_ID},
+            mcp_contracts.SPRT,
+            fallbacks=[mcp_contracts.RUN_SUMMARY],
+            reads=["run_id"],
+        )
+        program = render(plan(CONTRACTS, task).program)
+        self.assertEqual(
+            program,
+            "try:\n    c1 = get_run(run_id=run_id)\n"
+            "except ToolError:\n    stop(run_id)\n"
+            'if "sprt" in c1:\n    return c1.sprt\nelse:\n    return c1',
+        )
+        self._verified(
+            critique(program, CONTRACTS, task), [("error:get_run", "run_id")]
+        )
+
     def test_a_refutation_shows_the_least_value_outside_an_argument(self):
         source = """
 run = get_run(run_id=run_id)
