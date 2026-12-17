@@ -11,13 +11,14 @@
 # element is a compiled validator they also spell the homogeneous shapes, `[v]`
 # for `list[v]` and `{str: v}` for `dict[str, v]`, because a type checker
 # refuses a variable inside a typing subscript; a constant set held in a
-# sequence is `union(*values)` for the same reason. A mapping whose keys a
-# pattern or a length narrows is keyed by that validator, `{run_id: v}`, and a
-# relation reads its keys. Where no native form exists -- a set, a tuple, a
-# list under `Annotated` -- the element is written `Annotated[object, v]`,
-# which is `v` itself. `union`, `intersection` and `complement` compose all of
-# it into a Boolean lattice, and the recipes below are the standard
-# compositions over that lattice.
+# sequence is `union(*values)` for the same reason. A list of so many items of
+# one schema is `list_of(count, v)`. A mapping whose keys a pattern or a length
+# narrows is keyed by that validator, `{run_id: v}`, and a relation reads its
+# keys. Where no native form exists -- a set, a tuple, a list under `Annotated`
+# -- the element is written `Annotated[object, v]`, which is `v` itself.
+# `union`, `intersection` and `complement` compose all of it into a Boolean
+# lattice, and the recipes below are the standard compositions over that
+# lattice.
 #
 # See https://ppigazzini.github.io/valgebra/ for the schema language, the
 # algebra, and the error model.
@@ -174,6 +175,16 @@ def open_record(fields):
     its own undeclared ones, and the declared fields keep precedence over it.
     """
     return Validator({**fields, anything: anything})
+
+
+def list_of(count, element):
+    """A list of exactly `count` items, each in `element`.
+
+    The native literal, `[element, element, ...]`, denotes the same set and
+    holds a schema for each position. One list under a length bound holds one
+    schema, so the walk reads every item in one loop.
+    """
+    return Validator(Annotated[list[Annotated[object, element]], at.Len(count, count)])
 
 
 # Scalars.
@@ -832,7 +843,8 @@ anonymous_actions_query_schema = Validator(
 )
 
 
-# A fixed-length list is the native literal: typing has no syntax for it.
+# A list whose positions differ in what they mean is the native literal, which
+# typing has no syntax for; a version is a list of three counts.
 worker_info_fields = {
     "uname": str,
     "architecture": [str, str],
@@ -841,8 +853,8 @@ worker_info_fields = {
     "min_threads": suint,
     "username": username,
     "version": uint,
-    "python_version": [uint, uint, uint],
-    "gcc_version": [uint, uint, uint],
+    "python_version": list_of(3, uint),
+    "gcc_version": list_of(3, uint),
     "compiler": compiler,
     "unique_key": uuid,
     "modified": bool,
@@ -884,7 +896,7 @@ results_schema = Validator(
                 "draws": uint,
                 "crashes": uint,
                 "time_losses": uint,
-                "pentanomial": [uint, uint, uint, uint, uint],
+                "pentanomial": list_of(5, uint),
             }
         ),
         # The game counts and the pentanomial frequencies describe the same

@@ -129,7 +129,8 @@ Core rules:
     variable inside a typing subscript. Where no native form exists (a set, a
     tuple, a list under `Annotated`), write the element as
     `Annotated[object, v]`, which is `v`. A constant set held in a sequence is
-    `union(*values)`, not `Literal[*values]`.
+    `union(*values)`, not `Literal[*values]`. A list of so many items of one
+    schema is `list_of(count, v)`, which the walk reads in one loop.
 - Compile each schema once, at import, into a module-level `Validator`; call
     `.validate(document)` at the boundary.
 - State the type a field actually stores. `int` and `float` are disjoint sets
