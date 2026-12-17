@@ -36,6 +36,7 @@ from bson.codec_options import CodecOptions
 from pymongo import MongoClient
 from valgebra import ValidationError
 
+from fishtest import schemas
 from fishtest.mcp.contracts import CONTRACTS
 from fishtest.mcp.tools import (
     RUN_PROJECTION,
@@ -137,7 +138,23 @@ class Tally:
             print(f"{count:>5}  {group}  {path}  {code}  {first}")
 
 
+def stored_legacy_usernames(db):
+    """Return the legacy usernames the server starts with: the stored names.
+
+    An entry that is not a name is dropped, and a stored value that is not a
+    list yields no names.
+    """
+    entry = db["kvstore"].find_one({"_id": "legacy_usernames"}) or {}
+    stored = entry.get("value")
+    if not isinstance(stored, list):
+        return set()
+    return {name for name in stored if isinstance(name, str)}
+
+
 def audit(db, limit, *, mcp=False):
+    # A username outside the pattern passes where this set names it, and the
+    # server fills the set at startup.
+    schemas.legacy_usernames = stored_legacy_usernames(db)
     tally = Tally()
     for run in db["runs"].find({"finished": False}).limit(limit):
         group = f"runs v{run.get('version', '?')}"

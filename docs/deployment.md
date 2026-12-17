@@ -1184,7 +1184,8 @@ uv run python utils/validate_documents.py
 ```
 
 It checks every unfinished run, user, worker and net, and the `books`,
-`legacy_usernames` and `github_api_cache` kvstore entries. `--db` names the
+`legacy_usernames` and `github_api_cache` kvstore entries. A username the stored
+`legacy_usernames` names passes, as it does in the server. `--db` names the
 database (default `fishtest_new`), and `--limit` caps the documents read from
 each collection.
 

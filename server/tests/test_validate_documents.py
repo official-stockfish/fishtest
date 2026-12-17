@@ -11,6 +11,7 @@ from bson.objectid import ObjectId
 from pymongo import MongoClient
 from valgebra import Validator
 
+from fishtest import schemas
 from utils.validate_documents import Tally, audit, path_pattern
 
 SCHEMA = Validator({"tasks": [{"nps": float}]})
@@ -80,6 +81,8 @@ class AuditTest(unittest.TestCase):
         self.db = client["fishtest_validate_documents_tests"].with_options(
             codec_options=CodecOptions(tz_aware=True, tzinfo=UTC)
         )
+        # The audit loads the stored legacy usernames, as the startup does.
+        self.addCleanup(setattr, schemas, "legacy_usernames", schemas.legacy_usernames)
 
     def test_the_audit_reads_unfinished_runs_and_the_kvstore_entries(self):
         self.db["runs"].insert_many(
@@ -101,6 +104,26 @@ class AuditTest(unittest.TestCase):
         self.assertEqual(
             tally.failures[("kvstore legacy_usernames", "[*]", "string_type")], 1
         )
+
+    def test_a_stored_legacy_username_passes_as_it_does_in_the_server(self):
+        # A name outside the pattern is a username where the stored list names
+        # it, and an entry that is no name is dropped from the list.
+        self.db["users"].insert_many([{"username": "Old User"}, {"username": "No One"}])
+        for stored, refused in (
+            (["Old User", 7], 1),
+            ([], 2),
+            ({"Old User": 1}, 2),
+            (None, 2),
+        ):
+            self.db["kvstore"].delete_many({})
+            if stored is not None:
+                self.db["kvstore"].insert_one(
+                    {"_id": "legacy_usernames", "value": stored}
+                )
+            failures = audit(self.db, 0).failures
+            self.assertEqual(
+                failures["users", "username", "union_error"], refused, repr(stored)
+            )
 
     def test_the_mcp_audit_reads_every_run_as_the_endpoint_publishes_it(self):
         import copy
