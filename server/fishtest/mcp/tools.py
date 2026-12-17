@@ -1066,7 +1066,9 @@ def plain(value: Any) -> Any:
     `TEXT_MAX` is cut, with a visible mark.
     """
     if isinstance(value, str):
-        text = UNSEEN.sub("", value)
+        # Every character UNSEEN clears is unprintable, so a printable string,
+        # as almost every one is, holds none and is not searched.
+        text = value if value.isprintable() else UNSEEN.sub("", value)
         return text if len(text) <= TEXT_MAX else text[: TEXT_MAX - 3] + "..."
     if isinstance(value, dict):
         return {key: plain(item) for key, item in value.items()}
