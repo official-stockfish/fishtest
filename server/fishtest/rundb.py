@@ -1482,7 +1482,7 @@ class RunDb:
             itp *= tc_ratio**0.774
 
         # The second adjustment is a multiplicative malus for too many active runs
-        itp *= 36.0 / (36.0 + count * count)
+        itp *= 16.0 / (16.0 + count * count)
 
         # Latency focus: max +100% bonus at 200k games
         # (At current default bounds, 200k games is a typical neutral-elo duration)
