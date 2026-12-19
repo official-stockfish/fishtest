@@ -310,7 +310,8 @@ sri384 = Validator(Annotated[str, Regex(r"(sha384-)?[0-9A-Za-z+/]{64}")])
 uuid = Validator(
     Annotated[str, Regex(r"[0-9a-zA-Z]{2,8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")]
 )
-country_code = Validator(Annotated[str, Regex(r"[A-Z][A-Z]")])
+# One class with a count is read by a table of its bytes, with no engine.
+country_code = Validator(Annotated[str, Regex(r"[A-Z]{2}")])
 
 # One pattern for both formats, since a mapping keyed by it asks it of each key.
 book = Validator(Annotated[str, Regex(r".*\.(epd|pgn)")])

@@ -200,6 +200,9 @@ Core rules:
     ported pattern against the [refinements
     page](https://ppigazzini.github.io/valgebra/guides/refinements/) rather
     than against "it compiled".
+- Write a string of one character class as that class with a count,
+    `[A-Z]{2}`, not `[A-Z][A-Z]`. valgebra reads one class repeated by a table
+    of its bytes, and any other pattern on its engine.
 - A `False` from `is_subtype_of`, `is_equivalent` or `is_empty` is "no, or not
     proven", never a proof of the negative. Ask `relation_to` when a test needs
     the refutation: `"not_subset"` is a statement about a value, `"undecided"`
