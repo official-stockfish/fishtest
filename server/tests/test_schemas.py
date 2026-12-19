@@ -339,8 +339,8 @@ class TestLeaves(unittest.TestCase):
                 )
 
     def test_an_ipv4_address_is_settled_without_the_predicate(self):
-        # The predicate stands beside the complement of the pattern, and a meet
-        # asks it only of a value its other members admit.
+        # A union asks the branch that runs a predicate only of a value its
+        # other branches refuse.
         self.assertEqual(s.ipv4_address.relation_to(s.ip_address), "subset")
         asked = []
 
@@ -348,7 +348,7 @@ class TestLeaves(unittest.TestCase):
             asked.append(value)
             return True
 
-        rule = Annotated[str, complement(s.ipv4_address), at.Predicate(is_asked)]
+        rule = Annotated[str, at.Predicate(is_asked)]
         address = s.ipv4_address | Validator(rule)
         self.assertTrue(address.is_valid("1.2.3.4"))
         address.validate("1.2.3.4")

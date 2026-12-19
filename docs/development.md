@@ -160,11 +160,10 @@ Core rules:
     stands beside the mapping whose keys it reads the same way.
 - A predicate runs Python for every value it is asked of, where the rest of a
     check is one walk in Rust. Where a marker spells part of the set, write that
-    part beside the predicate and ask the predicate only of what it leaves, as
-    `ip_address` does:
-    `settled | Validator(Annotated[str, complement(settled), at.Predicate(rule)])`.
-    The complement is what orders the two: a union asks its branches in an order
-    of its own.
+    part as a branch beside the predicate, as `ip_address` does:
+    `settled | Validator(Annotated[str, at.Predicate(rule)])`. A union asks the
+    branch that runs a predicate only of a value its other branches refuse, so
+    the predicate reads what `settled` leaves.
 - Write a union of documents that one field tells apart as plain records, each
     pinning that field to its own literal. valgebra then reads the field once and
     walks the one record it names. A branch that is an `intersection` is no

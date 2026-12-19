@@ -262,14 +262,12 @@ regex_pattern = Validator(Annotated[str, at.Predicate(is_regex_pattern)])
 #
 # A predicate runs Python for every value it is asked of, so a pattern settles
 # the addresses it can spell: an IPv4 address is four numbers to 255, none with
-# a leading zero. A meet asks a predicate only of a value its other members
-# admit, so beside the complement of that pattern `ipaddress` reads the rest,
-# which is where an IPv6 address is.
+# a leading zero. A union asks the branch that runs a predicate only of a value
+# its other branches refuse, so `ipaddress` reads the rest, which is where an
+# IPv6 address is.
 IPV4_NUMBER = r"(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
 ipv4_address = Validator(Annotated[str, Regex(rf"({IPV4_NUMBER}\.){{3}}{IPV4_NUMBER}")])
-ip_address = ipv4_address | Validator(
-    Annotated[str, complement(ipv4_address), at.Predicate(is_ip_address)]
-)
+ip_address = ipv4_address | Validator(Annotated[str, at.Predicate(is_ip_address)])
 
 # A Mongo ObjectId renders as 24 lowercase hex digits.
 run_id = Validator(Annotated[str, Regex(r"[a-f0-9]{24}")])
