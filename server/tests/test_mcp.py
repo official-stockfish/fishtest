@@ -1558,11 +1558,15 @@ return run
 
     def test_the_planner_reads_the_finished_runs_since_a_day(self):
         # The listing refuses a read past its time bound, so a call to it has
-        # an error branch, which stops on a value the program holds: a task
-        # holding none has no program, and one reading a day stops on it.
+        # an error branch. A task holding no value makes the call bare, a weak
+        # program whose run ends in the error; one reading a day stops on it.
         goal = _output("list_finished_runs")
         unheld = plan(CONTRACTS, read_task("the newest finished runs", {}, goal))
-        self.assertIsNone(unheld.program)
+        self.assertFalse(unheld.strong)
+        self.assertEqual(render(unheld.program), "c1 = list_finished_runs()\nreturn c1")
+        self.assertEqual(
+            [gap.ref for gap in unheld.uncovered], ["an error of list_finished_runs"]
+        )
         task = read_task(
             "the runs finished since a day",
             {"since": _argument("list_finished_runs", "since")},
