@@ -287,6 +287,11 @@ serves. The SDK writes the response on the event loop, the result's
 structured content beside its JSON text: about 30 ms for the largest result a
 contract admits, 200 events each holding a 5120-character message, 13 MB.
 
+Each thread words a refusal, and the log of a result outside its contract,
+with compilers of its own, since a compiler answers one thread at a time: at
+most one for each tool's input and output schema. A compiler keeps what it
+read of its schema, bounded by the schema whatever a client sends.
+
 Before the cap, the endpoint checks the request's API token in the threadpool:
 one read of `api_tokens` and one uncached read of the user, in a token of its
 own, as `/api` checks one. A refused request reaches neither the SDK nor the

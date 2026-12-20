@@ -2,14 +2,17 @@
 
 import asyncio
 import copy
+import gc
 import json
 import math
 import pathlib
 import random
 import sys
 import threading
+import tracemalloc
 import unicodedata
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
@@ -791,6 +794,45 @@ class TestMcpContracts(unittest.TestCase):
             " filter.$and.0.$and.0.$and.<180 more>.0.$and.0.$and.0.action:"
             " expected a value that nests fewer levels [recursion_limit]",
         )
+
+    @staticmethod
+    def _refused_filter(levels):
+        query = {"$where": "1"}
+        for _ in range(levels):
+            query = {"$or": [{"action": "new_run"}, query]}
+        return {"filter": query}
+
+    def test_each_thread_words_refusals_with_compilers_of_its_own(self):
+        # A compiler answers one thread at a time, and keeps what it read for
+        # the next refusal its thread words.
+        from fishtest.mcp.refusals import _compiler
+
+        here = _compiler("search_actions", 0)
+        with ThreadPoolExecutor(1) as pool:
+            there = pool.submit(_compiler, "search_actions", 0).result()
+        self.assertIs(_compiler("search_actions", 0), here)
+        self.assertIsNot(there, here)
+
+    def test_refusals_at_depths_a_client_chooses_grow_no_memory(self):
+        # A filter refused at a depth no refusal reached before is located
+        # through the recursive schema on a path of its own, which the
+        # compiler walks again and does not keep: a client choosing depths
+        # grows no memory.
+        from fishtest.mcp.refusals import refusal
+
+        for levels in range(1, 21):
+            refusal("search_actions", self._refused_filter(levels))
+        gc.collect()
+        tracemalloc.start()
+        try:
+            before = tracemalloc.get_traced_memory()[0]
+            for levels in range(21, 91):
+                refusal("search_actions", self._refused_filter(levels))
+            gc.collect()
+            grown = tracemalloc.get_traced_memory()[0] - before
+        finally:
+            tracemalloc.stop()
+        self.assertLess(grown, 16 * 1024)
 
     def test_each_keyword_of_a_contract_asserts(self):
         # A keyword JSON Schema does not define is an annotation, so a
