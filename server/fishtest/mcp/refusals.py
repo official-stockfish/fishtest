@@ -10,10 +10,15 @@ outside its contract is logged by its first failures' paths and keywords, as
 `Compiler.located` names them, valgebra's code where no keyword makes the
 failure, each key as the result holds it: the result is the server's own.
 Neither names the value.
+
+Each thread asks one compiler a schema: a compiler keeps what it read of its
+document, each part bounded by the document whatever values are asked about,
+and answers one thread at a time.
 """
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterable
 from typing import Any
 
@@ -25,6 +30,23 @@ from fishtest.mcp.contracts import CONTRACTS
 
 # The failures a result's log lists, as many as a refusal lists.
 FAILURES_SHOWN = 3
+
+
+class _Compilers(threading.local):
+    def __init__(self) -> None:
+        self.held: dict[tuple[str, int], Compiler] = {}
+
+
+_COMPILERS = _Compilers()
+
+
+def _compiler(name: str, side: int) -> Compiler:
+    # This thread's compiler of the tool's input schema, side 0, or of its
+    # output schema, side 1.
+    held = _COMPILERS.held
+    if (name, side) not in held:
+        held[name, side] = Compiler(CONTRACTS[name].schemas[side])
+    return held[name, side]
 
 
 def _listed(words: list[str], last: str) -> str:
@@ -102,13 +124,12 @@ def refusal(name: str, arguments: dict[str, Any]) -> str:
     further than those.
     """
     contract = CONTRACTS[name]
-    schema = contract.schemas[0]
-    compiler = Compiler(schema)
+    compiler = _compiler(name, 0)
     found = failed(
         contract.accepts,
         arguments,
         contract_names(contract),
-        schema,
+        contract.schemas[0],
         asserted=contract.asserted,
     )
     why = _once(
@@ -132,7 +153,7 @@ def drift(name: str, result: Any) -> str:
     try:
         contract.returns.validate(result, limit=FAILURES_SHOWN)
     except ValidationError as e:
-        compiler = Compiler(contract.schemas[1])
+        compiler = _compiler(name, 1)
         lines = []
         for error in e.errors:
             found = compiler.located(error, result)
