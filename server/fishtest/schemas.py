@@ -111,9 +111,9 @@ def has(*names):
     An open record declaring a key requires it there and says nothing about its
     value, so declaring all of them at once is the presence test — the same set
     a conjunction of one-key records denotes, in one node instead of a meet of
-    them. `open()` writes the catch-all that frees every undeclared key.
+    them.
     """
-    return Validator({name: anything for name in names}).open()
+    return open_record(dict.fromkeys(names, anything))
 
 
 def at_least_one_of(*names):
@@ -169,10 +169,9 @@ def keys_in(key_schema, *fields):
 def open_record(fields):
     """A record admitting undeclared keys, its nested records left closed.
 
-    `Validator.open()` opens every record nested in a schema too, under fields,
-    elements, union members and a mapping's values alike. Where only this
-    record may take extra keys, a catch-all clause over every key frees exactly
-    its own undeclared ones, and the declared fields keep precedence over it.
+    The catch-all clause over every key frees this record's undeclared ones,
+    and the declared fields keep precedence over it. A record says its own
+    openness, so a nested record that takes extra keys is an `open_record` too.
     """
     return Validator({**fields, anything: anything})
 
@@ -926,9 +925,9 @@ spsa_results_schema = Validator(
 )
 
 
-api_access_schema = Validator(
-    {"password": str, "worker_info": {"username": username}}
-).open()
+api_access_schema = open_record(
+    {"password": str, "worker_info": open_record({"username": username})}
+)
 
 api_schema = intersection(
     {
@@ -1337,33 +1336,39 @@ runs_schema = Validator(
                 "tasks": [task_schema],
                 "bad_tasks": [bad_task_schema],
             },
-            # The conjuncts below constrain a few fields each, so each one is
-            # opened: a field a conjunct does not name is the other conjuncts'
-            # business.
-            implies({"failed": True}, {"failures": suint}).open(),
+            # The conjuncts below constrain a few fields each, so each record is
+            # an open one: a field a conjunct does not name is the other
+            # conjuncts' business.
+            implies(open_record({"failed": True}), open_record({"failures": suint})),
             implies(
-                {"approved": True}, {"approver": username}, {"approver": ""}
-            ).open(),
-            implies({"is_green": True}, {"is_yellow": False}).open(),
-            implies({"is_yellow": True}, {"is_green": False}).open(),
+                open_record({"approved": True}),
+                open_record({"approver": username}),
+                open_record({"approver": ""}),
+            ),
+            implies(open_record({"is_green": True}), open_record({"is_yellow": False})),
+            implies(open_record({"is_yellow": True}), open_record({"is_green": False})),
             implies(
-                {"finished": True},
+                open_record({"finished": True}),
                 # A finished run holds no worker and burns no cores.
-                {
-                    "workers": 0,
-                    "cores": 0,
-                    "nps": 0.0,
-                    "games_per_minute": 0.0,
-                    "tasks": [{"active": False}, ...],
-                },
+                open_record(
+                    {
+                        "workers": 0,
+                        "cores": 0,
+                        "nps": 0.0,
+                        "games_per_minute": 0.0,
+                        "tasks": [open_record({"active": False}), ...],
+                    }
+                ),
                 # An unfinished run has not reached a verdict.
-                {
-                    "is_green": False,
-                    "is_yellow": False,
-                    "failed": False,
-                    "deleted": False,
-                },
-            ).open(),
+                open_record(
+                    {
+                        "is_green": False,
+                        "is_yellow": False,
+                        "failed": False,
+                        "deleted": False,
+                    }
+                ),
+            ),
         ),
         # The run document repeats what its tasks say; each of these decides
         # one of those repetitions against the tasks themselves.
@@ -1425,19 +1430,18 @@ book_fields = {
     "sri": sri384,
 }
 
+# Every position in a book opens with one side or the other.
 book_schema = Validator(
-    Annotated[
-        dict,
-        Validator(book_fields),
-        # Every position in the book opens with one side or the other.
-        at.Predicate(total_is_white_plus_black),
-    ]
+    Annotated[dict, Validator(book_fields), at.Predicate(total_is_white_plus_black)]
 )
 
 books_schema = Validator({book: book_schema})
 
 # books.json as the books repository serves it. A book there may describe more
-# than this server reads, so the download opens each book record, and the stored
-# copy is the download projected onto `book_fields`. The keys stay book names:
-# opening the mapping itself would free every key its clause leaves.
-books_download_schema = Validator({book: book_schema.open()})
+# than this server reads, so the download's records are open ones, under the
+# same rule, and the stored copy is the download projected onto `book_fields`.
+# The keys stay book names: the mapping has no clause over any other key.
+served_book_schema = Validator(
+    Annotated[dict, open_record(book_fields), at.Predicate(total_is_white_plus_black)]
+)
+books_download_schema = Validator({book: served_book_schema})

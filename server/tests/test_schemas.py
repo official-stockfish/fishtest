@@ -391,7 +391,7 @@ class TestAlgebraRecipes(unittest.TestCase):
         self.assertFalse(s.one_of("a", "b").is_valid({"a": 1, "b": 2}))
 
     def test_implies(self):
-        schema = s.implies({"a": True}, {"b": 1}).open()
+        schema = s.implies(s.open_record({"a": True}), s.open_record({"b": 1}))
         self.assertTrue(schema.is_valid({"a": True, "b": 1}))
         self.assertFalse(schema.is_valid({"a": True, "b": 2}))
         self.assertTrue(schema.is_valid({"a": False, "b": 2}))
@@ -406,7 +406,9 @@ class TestAlgebraRecipes(unittest.TestCase):
         )
         self.assertTrue(s.implies(condition, then).is_equivalent(spelled_out))
         # An alternative binds the values outside the condition.
-        either = s.implies({"a": True}, {"b": 1}, {"b": 2}).open()
+        either = s.implies(
+            s.open_record({"a": True}), s.open_record({"b": 1}), s.open_record({"b": 2})
+        )
         self.assertTrue(either.is_valid({"a": False, "b": 2}))
         self.assertFalse(either.is_valid({"a": False, "b": 1}))
 
@@ -422,6 +424,10 @@ class TestAlgebraRecipes(unittest.TestCase):
         schema = s.open_record({"inner": {"x": 1}})
         self.assertTrue(schema.is_valid({"inner": {"x": 1}, "extra": "ok"}))
         self.assertFalse(schema.is_valid({"inner": {"x": 1, "extra": "no"}}))
+        # A nested record that takes extra keys is an open record too.
+        both = s.open_record({"inner": s.open_record({"x": 1})})
+        self.assertTrue(both.is_valid({"inner": {"x": 1, "extra": "ok"}, "extra": 0}))
+        self.assertFalse(both.is_valid({"inner": {"x": 2, "extra": "ok"}}))
 
     def test_a_key_narrowed_by_a_pattern_keys_a_clause(self):
         # A `str` narrowed by a pattern names a language of keys, so the mapping
@@ -1305,7 +1311,7 @@ class TestSchemaAlgebra(unittest.TestCase):
         self.assertEqual(sorted(ACTION_WITNESSES), sorted(ACTION_NAMES))
 
     def test_the_recipes_denote_what_they_claim(self):
-        self.assertTrue(s.has("a").is_equivalent(Validator({"a": anything}).open()))
+        self.assertEqual(s.has("a"), Validator({"a": anything, anything: anything}))
         # Declaring the names together is the meet of declaring each alone, so
         # the one-node spelling is the same set.
         self.assertTrue(
@@ -1317,32 +1323,13 @@ class TestSchemaAlgebra(unittest.TestCase):
             )
         )
 
-    def test_open_record_opens_one_level_where_open_opens_nested_records(self):
-        flat = {"active": False, "n": int}
-        self.assertTrue(s.open_record(flat).is_equivalent(Validator(flat).open()))
-        nested = {"active": False, "stats": {"wins": int}}
-        extra_inside = {"active": False, "stats": {"wins": 1, "x": 2}}
-        self.assertFalse(s.open_record(nested).is_valid(extra_inside))
-        self.assertTrue(Validator(nested).open().is_valid(extra_inside))
-
-    def test_open_reaches_the_records_under_a_mappings_values(self):
-        # `.open()` reaches a record under a list element, a union member and a
-        # mapping's values, which is what lets the books.json reader be the
-        # stored books schema opened.
-        record = {"wins": int}
-        extra = {"wins": 1, "x": 2}
-        self.assertIn([extra], Validator([record]).open())
-        self.assertIn(extra, union(int, record).open())
-        self.assertIn({"k": extra}, Validator({str: record}).open())
-        self.assertNotIn({"k": extra}, Validator({str: record}))
-
     def test_the_stored_worker_info_extends_the_received_one(self):
         # Closed-record width is inside what valgebra decides, so this relation
         # is proven rather than sampled: everything a worker sends is admitted
         # by the stored shape once its own extra keys are allowed for, and the
         # closed received shape does not admit them.
         self.assertTrue(
-            s.worker_info_schema_runs.is_subtype_of(s.worker_info_schema_api.open())
+            s.worker_info_schema_runs.is_subtype_of(s.open_record(s.worker_info_fields))
         )
         # The other half is a membership question, which is exact, rather than
         # a subtyping one, whose False would only mean "not proven".

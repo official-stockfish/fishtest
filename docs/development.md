@@ -192,8 +192,14 @@ Core rules:
     an address a predicate checks, is refused where it is written: write
     `{str: V}` and check the key shape beside the mapping with the `keys_in`
     recipe, where only the key constraint is opaque to a relation.
-- Opening a keyed mapping frees every key its clauses leave. Where a tolerant
-    reader must keep the keys, open the values instead: `{book: V.open()}`.
+- Write a record that admits undeclared keys with `open_record(fields)`, which
+    puts the clause `anything: anything` beside them. A record says its own
+    openness, so a nested record that admits them is an `open_record` too, and so
+    are the condition and the consequent of a rule that reads a few fields:
+    `implies(open_record({"failed": True}), open_record({"failures": suint}))`.
+    Beside a mapping's clauses, that clause frees every key they leave. Where a
+    tolerant reader must keep the keys, open the values instead:
+    `{book: open_record(fields)}`.
 - `Regex` matches the whole string on the Rust engine, whose dialect is close
     to `re`'s but not equal to it. `\d`, `\w` and `\s` are Unicode-aware, so
     write `[0-9]` where the value is parsed as a number afterwards, and check a
@@ -218,9 +224,9 @@ Core rules:
     that is not JSON.
 - A shape check written as a chain of `isinstance` probes is a second validation
     layer for the same contract. State it as a schema and check it once. An open
-    record (`open_record`, or `.open()`) is "at least these fields", which is
-    what a reader tolerant of what it does not touch means — and it is what
-    keeps a third-party payload gaining a key from failing.
+    record (`open_record`) is "at least these fields", which is what a reader
+    tolerant of what it does not touch means — and it is what keeps a third-party
+    payload gaining a key from failing.
 - Where a reader is deliberately tolerant, give each read its own schema rather
     than one schema for the whole payload; a partly corrupt document then still
     yields the fields that are intact. State the relation between those schemas
