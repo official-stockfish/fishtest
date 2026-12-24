@@ -26,6 +26,7 @@ from pymongo import DESCENDING, TEXT
 from test_schemas import RUN
 from valgebra import Validator, union
 from valgebra_jsonschema import (
+    Compiler,
     compile_schema,
     compile_with_fallbacks,
     ignored_keywords,
@@ -818,6 +819,44 @@ class TestMcpContracts(unittest.TestCase):
             there = pool.submit(_compiler, "search_actions", 0).result()
         self.assertIs(_compiler("search_actions", 0), here)
         self.assertIsNot(there, here)
+
+    def test_a_thread_reads_each_refusal_with_the_compilers_it_holds(self):
+        # A call and a result refused again are located, and the call worded,
+        # with no part of a schema compiled a second time.
+        from fishtest.mcp.refusals import drift, refusal
+
+        def refused():
+            call = refusal("search_actions", self._refused_filter(2))
+            return call, drift("get_run", {"run_id": 1})
+
+        words = refused()
+        with mock.patch.object(Compiler, "__init__", side_effect=AssertionError):
+            self.assertEqual(refused(), words)
+
+    def test_values_refused_grow_no_memory(self):
+        # A compiler asked where a value fails keeps nothing of the value, so
+        # neither a client's wrong values nor a tool drifting on every call
+        # grows memory.
+        from fishtest.mcp.refusals import drift, refusal
+
+        def refuse(numbers):
+            for n in numbers:
+                refusal("get_run", {"run_id": f"x{n}"})
+                refusal("search_actions", {"filter": {"time": {f"$x{n}": n}}})
+                drift("get_elo", {"elo": f"x{n}", "ci": [n]})
+                drift("search_actions", {"actions": [{"time": f"x{n}", "action": n}]})
+
+        refuse(range(20))
+        gc.collect()
+        tracemalloc.start()
+        try:
+            before = tracemalloc.get_traced_memory()[0]
+            refuse(range(20, 220))
+            gc.collect()
+            grown = tracemalloc.get_traced_memory()[0] - before
+        finally:
+            tracemalloc.stop()
+        self.assertLess(grown, 16 * 1024)
 
     def test_refusals_at_depths_a_client_chooses_grow_no_memory(self):
         # A filter refused at a depth no refusal reached before is located
