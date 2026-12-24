@@ -510,7 +510,8 @@ while letting low-risk UI preferences remain simple, readable browser state.
   - A form field `csrf_token`.
   - An HTTP header `X-CSRF-Token`.
 - Validation uses `secrets.compare_digest()` for timing-safe comparison.
-- Failure raises HTTP 403.
+- A missing token, a wrong one and one with a character outside ASCII raise
+  HTTP 403.
 
 ## Anonymous access
 

@@ -77,6 +77,50 @@ class TestHttpUiSessionSemantics(unittest.TestCase):
         set_cookie = response.headers.get("set-cookie", "")
         self.assertIn(f"{SESSION_COOKIE_NAME}=", set_cookie)
 
+    def test_a_csrf_token_of_any_characters_is_answered(self):
+        client = test_support.make_test_client(
+            rundb=self.rundb,
+            include_api=False,
+            include_views=True,
+        )
+        token = test_support.extract_csrf_token(client.get("/login").text)
+
+        def form(value):
+            return {
+                "content": b"csrf_token=" + value,
+                "headers": {"content-type": "application/x-www-form-urlencoded"},
+            }
+
+        def multipart(value, charset):
+            return {
+                "content": b"--B\r\n"
+                b'Content-Disposition: form-data; name="csrf_token"\r\n\r\n'
+                + value
+                + b"\r\n--B--\r\n",
+                "headers": {
+                    "content-type": f"multipart/form-data; boundary=B; charset={charset}"
+                },
+            }
+
+        right = token.encode()
+        for name, request, accepted in (
+            ("form", form(right), True),
+            ("multipart form", multipart(right, "utf-8"), True),
+            ("header", {"headers": {"x-csrf-token": token}}, True),
+            ("wrong token", form(b"0" * len(right)), False),
+            ("form, UTF-8", form(b"%C3%A9"), False),
+            ("form, not UTF-8", form(b"%FF"), False),
+            ("the token and one character", form(right + b"%C3%A9"), False),
+            ("header, Latin-1", {"headers": {"x-csrf-token": b"\xe9"}}, False),
+            ("multipart form, UTF-8", multipart(b"\xc3\xa9", "utf-8"), False),
+            # A surrogate, which encode() refuses.
+            ("multipart form, UTF-7", multipart(b"+2AA-", "utf-7"), False),
+        ):
+            with self.subTest(name):
+                response = client.post("/login", follow_redirects=False, **request)
+                self.assertEqual(response.status_code != 403, accepted)
+                self.assertLess(response.status_code, 500)
+
 
 if __name__ == "__main__":
     unittest.main()
