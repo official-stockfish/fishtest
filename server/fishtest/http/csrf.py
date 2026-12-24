@@ -36,7 +36,9 @@ def csrf_is_valid(
     if not token:
         return False
     expected = session.get_csrf_token()
-    return secrets.compare_digest(token, expected)
+    # compare_digest() raises for a str outside ASCII, and a form's charset can
+    # decode to text that encode() refuses. A token of the session is ASCII.
+    return token.isascii() and secrets.compare_digest(token, expected)
 
 
 def csrf_or_403(
