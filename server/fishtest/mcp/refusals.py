@@ -1,34 +1,34 @@
 """How the MCP server words a refused call and logs a refused result.
 
-A call outside its contract is answered with its first failures, as
-valgebra-planning's `failed` finds them: each one's path, a key the contract
-does not declare written `*`, since it is text the caller chose; what the input
-schema admits there in JSON Schema's terms, which the client holds; and the
-keyword that refuses it. valgebra-jsonschema's `Compiler.at` gives the schema
-object the keyword sits in and `admitted` words what it admits. A result
-outside its contract is logged by its first failures' paths and keywords, as
-`Compiler.located` names them, valgebra's code where no keyword makes the
-failure, each key as the result holds it: the result is the server's own.
-Neither names the value.
+A value outside its contract is read by its first failures, each named by the
+keyword that refuses it, as valgebra-jsonschema's `Compiler.located` finds it,
+or by valgebra's code where no keyword makes it. A refused call is answered
+with each failure's path, a key the contract does not declare written `*`,
+since it is text the caller chose; what the input schema admits there in JSON
+Schema's terms, which the client holds; and the keyword. `Compiler.at` gives
+the schema object the keyword sits in and `admitted` words what it admits. A
+refused result is logged by the paths and keywords alone, each key as the
+result holds it: the result is the server's own. Neither names the value.
 
-Each thread asks one compiler a schema: a compiler keeps what it read of its
-document, each part bounded by the document whatever values are asked about,
-and answers one thread at a time.
+Each thread asks one compiler a schema every question: a compiler keeps what it
+read of its document, each part bounded by the document whatever values are
+asked about, and answers one thread at a time.
 """
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from valgebra import ValidationError
 from valgebra_jsonschema import Compiler, admitted, branches
-from valgebra_planning.contracts import Failure, failed
+from valgebra_planning.contracts import Failure
 
 from fishtest.mcp.contracts import CONTRACTS
 
-# The failures a result's log lists, as many as a refusal lists.
+# The failures a refusal and a result's log list: the full report's first ones,
+# in its order, and the check reads the value no further than those.
 FAILURES_SHOWN = 3
 
 
@@ -45,8 +45,43 @@ def _compiler(name: str, side: int) -> Compiler:
     # output schema, side 1.
     held = _COMPILERS.held
     if (name, side) not in held:
-        held[name, side] = Compiler(CONTRACTS[name].schemas[side])
+        contract = CONTRACTS[name]
+        held[name, side] = Compiler(
+            contract.schemas[side], assert_format=contract.asserted
+        )
     return held[name, side]
+
+
+def _failures(name: str, side: int, value: Any) -> Iterator[Failure]:
+    # Where a value lies outside the tool's arguments, side 0, or its result,
+    # side 1: the first failures, each path as the value holds it.
+    contract = CONTRACTS[name]
+    values = contract.returns if side else contract.accepts
+    if values is None:
+        return
+    try:
+        values.validate(value, limit=FAILURES_SHOWN)
+    except ValidationError as e:
+        compiler = _compiler(name, side)
+        for error in e.errors:
+            found = compiler.located(error, value)
+            path, keyword = found["path"], found.get("keyword")
+            location = found.get("keywordLocation")
+            yield Failure(
+                path if isinstance(path, tuple) else (),
+                keyword if isinstance(keyword, str) else None,
+                location if isinstance(location, str) else None,
+                str(found["code"]),
+            )
+
+
+def _declared(failure: Failure, names: frozenset[str]) -> Failure:
+    # The failure with each key of its path that no schema declares as None.
+    path = tuple(
+        step if isinstance(step, int) or step in names else None
+        for step in failure.path
+    )
+    return failure._replace(path=path)
 
 
 def _listed(words: list[str], last: str) -> str:
@@ -102,7 +137,7 @@ PATH_STEPS_SHOWN = 12
 
 
 def _where(path: tuple[str | int | None, ...], whole: str) -> str:
-    # `failed` holds a key the contract does not declare as None.
+    # A key the contract does not declare is None (`_declared`).
     steps = ["*" if step is None else str(step) for step in path]
     if len(steps) > PATH_STEPS_SHOWN:
         half = PATH_STEPS_SHOWN // 2
@@ -123,20 +158,14 @@ def refusal(name: str, arguments: dict[str, Any]) -> str:
     client changes to be served, without the value it sent, and read no
     further than those.
     """
-    contract = CONTRACTS[name]
-    compiler = _compiler(name, 0)
-    found = failed(
-        contract.accepts,
-        arguments,
-        contract.names(),
-        contract.schemas[0],
-        asserted=contract.asserted,
-    )
+    compiler, names = _compiler(name, 0), CONTRACTS[name].names()
     why = _once(
         f"at {_where(failure.path, 'the arguments')}:"
         f" expected {_expected(compiler, failure)}"
         f" [{failure.keyword or failure.code}]"
-        for failure in found
+        for failure in (
+            _declared(found, names) for found in _failures(name, 0, arguments)
+        )
     )
     return f"{name} refuses its arguments: {why}"
 
@@ -147,18 +176,8 @@ def drift(name: str, result: Any) -> str:
     The first failures' paths and keywords. A path names the field a fix reads,
     and a keyword is stable enough to count; neither renders the value.
     """
-    contract = CONTRACTS[name]
-    if contract.returns is None:
-        return "outside its contract"
-    try:
-        contract.returns.validate(result, limit=FAILURES_SHOWN)
-    except ValidationError as e:
-        compiler = _compiler(name, 1)
-        lines = []
-        for error in e.errors:
-            found = compiler.located(error, result)
-            path = found["path"] if isinstance(found["path"], tuple) else ()
-            keyword = found.get("keyword", found["code"])
-            lines.append(f"at {_where(path, 'the result')} [{keyword}]")
-        return _once(lines)
-    return "inside its contract"
+    why = _once(
+        f"at {_where(failure.path, 'the result')} [{failure.keyword or failure.code}]"
+        for failure in _failures(name, 1, result)
+    )
+    return why or "inside its contract"
