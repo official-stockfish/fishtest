@@ -567,7 +567,7 @@ class UserApi(GenericApi):
                 status_code=413,
             )
         try:
-            body = revoke_token_schema.load(raw_body, fail_fast=True)
+            body = revoke_token_schema.load(raw_body, limit=1)
         except ValidationError:
             self.refuse('request is not a JSON object with a "token" string')
         self.request.userdb.revoke_presented_api_token(body["token"])
@@ -603,7 +603,7 @@ class UserApi(GenericApi):
                 f"request body exceeds {ACTIONS_BODY_MAX} bytes", status_code=413
             )
         try:
-            query = action_query_schema.load(raw_body, fail_fast=True)
+            query = action_query_schema.load(raw_body, limit=1)
         except ValidationError as e:
             self.require_login()
             if e.code == "json_invalid":

@@ -1241,7 +1241,7 @@ class TestHttpApi(unittest.TestCase):
             response.json()["error"],
             "/api/actions: request is not a filter this endpoint accepts",
         )
-        schema.load.assert_called_once_with(mock.ANY, fail_fast=True)
+        schema.load.assert_called_once_with(mock.ANY, limit=1)
 
     def test_actions_reads_a_filter_once(self):
         from unittest import mock

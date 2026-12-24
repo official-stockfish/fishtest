@@ -180,10 +180,10 @@ Core rules:
     structure is unbounded (a run document, the caches, a worker's request):
     the report lists the full report's first failures and the walk stops there,
     so neither grows with the rest. Its "5 validation errors" counts the
-    failures listed. Pass `fail_fast=True` where one failure is all the reader
-    uses, and let the small documents aggregate every failure. A reader that
-    acts on each failure takes the full report: the legacy usernames' loader
-    drops every entry the report names.
+    failures listed. Pass `limit=1` where one failure is all the reader uses,
+    and let the small documents aggregate every failure. A reader that acts on
+    each failure takes the full report: the legacy usernames' loader drops every
+    entry the report names.
 - A mapping clause's key is a type, a `Literal`, or a `str` narrowed by a
     pattern or a length. Key a mapping of run ids by the pattern itself,
     `{run_id: V}`, and a relation reads its keys. Keys that take one value schema
@@ -219,9 +219,9 @@ Core rules:
     the Rust path and returns the document. Nothing else may parse the same
     bytes in Python: a `json.loads` beside a schema reads the document twice.
 - Answer an anonymous caller's refused body without a report. Cap the body and
-    `load` it with `fail_fast=True`: a report that reads every failure costs
-    time linear in the value. The error's `code` is `json_invalid` for a body
-    that is not JSON.
+    `load` it with `limit=1`: a report that reads every failure costs time
+    linear in the value. The error's `code` is `json_invalid` for a body that is
+    not JSON.
 - A shape check written as a chain of `isinstance` probes is a second validation
     layer for the same contract. State it as a schema and check it once. An open
     record (`open_record`) is "at least these fields", which is what a reader

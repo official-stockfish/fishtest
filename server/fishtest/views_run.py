@@ -77,7 +77,7 @@ def get_master_info(
     # which one is expected, so the log names the field and the value rather
     # than whichever read happened to raise first.
     try:
-        github_commits.validate(commits, fail_fast=True)
+        github_commits.validate(commits, limit=1)
     except ValidationError as e:
         logger.warning("Unexpected GitHub commits payload: %s", e)
         return default_info
@@ -87,7 +87,7 @@ def get_master_info(
 
     head = commits[0]
     try:
-        github_commit_head.validate(head, fail_fast=True)
+        github_commit_head.validate(head, limit=1)
         date_str = head["commit"]["committer"]["date"]
         date = datetime.strptime(date_str, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
     except (ValidationError, ValueError) as e:

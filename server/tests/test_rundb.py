@@ -451,17 +451,17 @@ class CreateRunDBTest(unittest.TestCase):
         run = self.rundb.get_run(run_id)
         run["tasks"] = []
         self.rundb.buffer(run, priority=Prio.SAVE_NOW)
-        runs_schema.validate(run, fail_fast=True)
+        runs_schema.validate(run, limit=1)
 
         # The two updates walk every unfinished run, and the other tests leave
         # runs with stub tasks behind, so they are pointed at this one.
         with mock.patch.object(self.rundb, "unfinished_runs", {run_id}):
             self.rundb.update_nps_gpm()
             self.rundb.update_itp()
-        runs_schema.validate(self.rundb.get_run(run_id), fail_fast=True)
+        runs_schema.validate(self.rundb.get_run(run_id), limit=1)
 
         self.rundb.set_inactive_run(self.rundb.get_run(run_id))
-        runs_schema.validate(self.rundb.get_run(run_id), fail_fast=True)
+        runs_schema.validate(self.rundb.get_run(run_id), limit=1)
 
     def test_30_finish(self):
         run_id = self._create_test_run()

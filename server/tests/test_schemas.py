@@ -703,7 +703,7 @@ class TestDocuments(unittest.TestCase):
 
     def test_action_query_names_the_key_it_refused(self):
         with self.assertRaises(ValidationError) as caught:
-            s.action_query_schema.validate({"$where": "x"}, fail_fast=True)
+            s.action_query_schema.validate({"$where": "x"}, limit=1)
         self.assertEqual(caught.exception.path, ("$where",))
 
     def test_results_must_agree_with_the_pentanomial(self):
@@ -713,7 +713,7 @@ class TestDocuments(unittest.TestCase):
 
 class TestRunsSchema(unittest.TestCase):
     def test_valid_run(self):
-        s.runs_schema.validate(RUN, fail_fast=True)
+        s.runs_schema.validate(RUN, limit=1)
 
     def test_aggregates_must_match_the_tasks(self):
         for field, value in [
@@ -728,7 +728,7 @@ class TestRunsSchema(unittest.TestCase):
         self.assertFalse(s.runs_schema.is_valid(run_with(nps=1.0)))
         running = run_with(finished=False, workers=1, cores=4, committed_games=100)
         running["tasks"][0]["active"] = True
-        s.runs_schema.validate(running, fail_fast=True)
+        s.runs_schema.validate(running, limit=1)
 
     def test_flags_are_exclusive(self):
         self.assertFalse(
@@ -747,7 +747,7 @@ class TestRunsSchema(unittest.TestCase):
         run["args"]["spsa"] = SPSA
         self.assertFalse(s.runs_schema.is_valid(run))
         del run["args"]["sprt"]
-        s.runs_schema.validate(run, fail_fast=True)
+        s.runs_schema.validate(run, limit=1)
 
     def test_sprt_carries_exactly_one_of_overshoot_and_lost_samples(self):
         run = run_with()
@@ -763,7 +763,7 @@ class TestRunsSchema(unittest.TestCase):
             "m1": 0.0,
             "sq1": 0.0,
         }
-        s.runs_schema.validate(run, fail_fast=True)
+        s.runs_schema.validate(run, limit=1)
 
     def test_sprt_bounds_are_the_ones_alpha_and_beta_imply(self):
         run = run_with()
@@ -771,14 +771,14 @@ class TestRunsSchema(unittest.TestCase):
         # what stat_util.SPRT stores, from the alpha and beta this record pins
         run["args"]["sprt"]["lower_bound"] = math.log(beta / (1 - alpha))
         run["args"]["sprt"]["upper_bound"] = math.log((1 - beta) / alpha)
-        s.runs_schema.validate(run, fail_fast=True)
+        s.runs_schema.validate(run, limit=1)
         run["args"]["sprt"]["lower_bound"] = -1.0
         self.assertFalse(s.runs_schema.is_valid(run))
 
     def test_bad_task_is_inactive_and_scoreless(self):
         run = run_with()
         run["tasks"][0]["bad"] = True
-        s.runs_schema.validate(run, fail_fast=True)
+        s.runs_schema.validate(run, limit=1)
         run["tasks"][0]["active"] = True
         self.assertFalse(s.runs_schema.is_valid(run))
 
@@ -827,7 +827,7 @@ class TestRunsSchema(unittest.TestCase):
         run["workers"] = 1
         run["cores"] = 4
         run["committed_games"] = 100
-        s.runs_schema.validate(run, fail_fast=True)
+        s.runs_schema.validate(run, limit=1)
         # one parameter needs one byte, not two
         run["tasks"][0]["spsa_params"]["packed_flips"] = b"\x80\x00"
         self.assertFalse(s.runs_schema.is_valid(run))
@@ -867,7 +867,7 @@ class TestWritersAgreeWithTheSchemas(unittest.TestCase):
             elo_model="normalized",
             batch_size=32,
         )
-        s.sprt_schema.validate(sprt, fail_fast=True)
+        s.sprt_schema.validate(sprt, limit=1)
 
     def test_sprt_constructor_keeps_a_bound_the_schema_refuses(self):
         # The run form reads the bounds with `float()`, which takes these, and
@@ -900,7 +900,7 @@ class TestWritersAgreeWithTheSchemas(unittest.TestCase):
             "pentanomial": [2, 8, 30, 8, 2],
         }
         stat_util.update_SPRT(results, sprt)
-        s.sprt_schema.validate(sprt, fail_fast=True)
+        s.sprt_schema.validate(sprt, limit=1)
 
     def test_spsa_form_parsing(self):
         spsa = spsa_workflow.build_spsa_state(
@@ -912,7 +912,7 @@ class TestWritersAgreeWithTheSchemas(unittest.TestCase):
             },
             num_games=1000,
         )
-        s.spsa_schema.validate(spsa, fail_fast=True)
+        s.spsa_schema.validate(spsa, limit=1)
 
 
 class TestInternalStructures(unittest.TestCase):
@@ -926,7 +926,7 @@ class TestInternalStructures(unittest.TestCase):
                 "priority": 0,
             }
         }
-        s.cache_schema.validate(cache, fail_fast=True)
+        s.cache_schema.validate(cache, limit=1)
         self.assertFalse(s.cache_schema.is_valid({"not-a-run-id": cache[RUN_ID]}))
 
     def test_books_are_parsed_and_checked_in_one_pass(self):
@@ -1307,7 +1307,7 @@ class TestSchemaAlgebra(unittest.TestCase):
         for name, extra in ACTION_WITNESSES.items():
             document = {"_id": OID, "time": 1.0, "username": "user00", **extra}
             document["action"] = name
-            s.action_schema.validate(document, fail_fast=True)
+            s.action_schema.validate(document, limit=1)
         self.assertEqual(sorted(ACTION_WITNESSES), sorted(ACTION_NAMES))
 
     def test_the_recipes_denote_what_they_claim(self):
@@ -1382,7 +1382,7 @@ class TestSchemaAlgebra(unittest.TestCase):
 class TestErrorModel(unittest.TestCase):
     def test_error_carries_a_code_and_a_path(self):
         with self.assertRaises(ValidationError) as caught:
-            s.runs_schema.validate(run_with(version="24"), fail_fast=True)
+            s.runs_schema.validate(run_with(version="24"), limit=1)
         error = caught.exception.errors[0]
         self.assertEqual(error["path"], ("version",))
         self.assertEqual(error["code"], "int_type")
@@ -1413,7 +1413,7 @@ class TestErrorModel(unittest.TestCase):
         running = run_with(finished=False, workers=1, cores=7, committed_games=100)
         running["tasks"][0]["active"] = True
         with self.assertRaises(ValidationError) as caught:
-            s.runs_schema.validate(running, fail_fast=False)
+            s.runs_schema.validate(running)
         self.assertIn(
             "Cores from tasks: 4. Cores from run: 7",
             str(caught.exception),
