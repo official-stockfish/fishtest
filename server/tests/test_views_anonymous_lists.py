@@ -18,9 +18,7 @@ from fishtest.http.ui_cookies import (
 )
 from fishtest.lru_cache import LRUCache
 from fishtest.views import (
-    _anonymous_contributors_list,
     _anonymous_contributors_rows,
-    _anonymous_nns_list,
     _anonymous_nns_rows,
     _anonymous_unfinished_runs,
 )
@@ -33,11 +31,9 @@ USER_PREFIX = "AnonymousListUser"
 SNAPSHOTS = (
     _anonymous_actions,
     _anonymous_actions_page,
-    _anonymous_contributors_list,
     _anonymous_contributors_rows,
     _anonymous_finished_runs,
     _anonymous_machine_rows,
-    _anonymous_nns_list,
     _anonymous_nns_rows,
     _anonymous_unfinished_runs,
 )
@@ -85,6 +81,7 @@ class _AnonymousListTestCase(UiUserTestCase):
         return name
 
     def add_contributors(self, count):
+        # Stored in the reverse of every sorted order, so a sort in place shows.
         self.rundb.userdb.user_cache.insert_many(
             {
                 "username": f"{USER_PREFIX}{index:03}",
@@ -95,7 +92,7 @@ class _AnonymousListTestCase(UiUserTestCase):
                 "last_updated": datetime(2026, 1, 1, tzinfo=UTC),
                 "tests_repo": self.tests_repo,
             }
-            for index in range(count)
+            for index in reversed(range(count))
         )
 
     def read_targets(self):
@@ -184,15 +181,12 @@ class TestSharedRead(_AnonymousListTestCase):
     def test_a_later_sort_does_not_change_the_summary(self):
         self.add_net("summary-a", is_master=True)
         self.add_net("summary-b")
-        first = _anonymous_nns_list(self.rundb, master_only=False)
-        other = _anonymous_nns_list(
-            self.rundb,
-            master_only=False,
-            sort_param="name",
-            order_param="asc",
+        by_time, by_name = (
+            re.findall(r'summary-card-value">([^<]+)<', self.client.get(path).text)
+            for path in ("/nns", "/nns?sort=name&order=asc")
         )
-        self.assertEqual(first["nns_summary"], other["nns_summary"])
-        self.assertEqual(first["num_nns"], other["num_nns"])
+        self.assertEqual(len(by_time), 4)
+        self.assertEqual(by_time, by_name)
 
     def test_ended_session_counts_as_anonymous(self):
         test_support.set_session(self.client, {"user": self.username})
@@ -226,7 +220,7 @@ class TestSharedRead(_AnonymousListTestCase):
             return iter(()), 0
 
         def request():
-            results.append(_anonymous_nns_list(self.rundb, master_only=False))
+            results.append(_anonymous_nns_rows(self.rundb, master_only=False))
 
         test_support.clear_anonymous_lists()
         threads = [threading.Thread(target=request) for _ in range(8)]
@@ -253,20 +247,22 @@ class TestSnapshotAge(_AnonymousListTestCase):
                 self.assertFalse(snapshot.cache.refresh)
 
     def test_anonymous_page_shows_a_write_once_the_snapshot_expires(self):
-        caches = (_anonymous_nns_list.cache, _anonymous_nns_rows.cache)
-        for cache in caches:
-            self.addCleanup(setattr, cache, "expiration", ANONYMOUS_LIST_TTL_S)
+        cache = _anonymous_nns_rows.cache
+        self.addCleanup(setattr, cache, "expiration", ANONYMOUS_LIST_TTL_S)
+        paths = ("/nns", "/nns?sort=time&order=desc", "/nns?sort=last_test")
         first = self.add_net("first")
-        self.assertIn(first, self.client.get("/nns").text)
+        for path in paths:
+            self.assertIn(first, self.client.get(path).text, path)
 
         second = self.add_net("second")
-        self.assertNotIn(second, self.client.get("/nns").text)
-        self.assertIn(second, self.logged_in.get("/nns").text)
+        for path in paths:
+            self.assertNotIn(second, self.client.get(path).text, path)
+            self.assertIn(second, self.logged_in.get(path).text, path)
 
-        for cache in caches:
-            cache.expiration = 0.01
+        cache.expiration = 0.01
         time.sleep(0.02)
-        self.assertIn(second, self.client.get("/nns").text)
+        for path in paths:
+            self.assertIn(second, self.client.get(path).text, path)
 
 
 class TestVisitorState(_AnonymousListTestCase):
@@ -331,7 +327,8 @@ class TestSnapshotContent(_AnonymousListTestCase):
     username = "TestAnonymousContentUser"
 
     def test_rendering_leaves_the_shared_values_unchanged(self):
-        self.add_net("shared", is_master=True)
+        self.add_net("shared-a", is_master=True)
+        self.add_net("shared-b")
         self.add_contributors(3)
         self.rundb.userdb.top_month.insert_one(
             {"username": f"{USER_PREFIX}Month", "cpu_hours": 1, "games": 1},
@@ -402,19 +399,18 @@ class TestSnapshotContent(_AnonymousListTestCase):
             "/nns?master_only=1",
             "/contributors",
             "/contributors?sort=games&order=asc",
+            "/contributors?sort=username&order=desc",
         ):
             with self.subTest(path=path):
                 anonymous = self.client.get(path, headers=HX_FRAGMENT).text
                 logged_in = self.logged_in.get(path, headers=HX_FRAGMENT).text
                 self.assertEqual(anonymous, logged_in)
 
-    def test_contributors_snapshot_keeps_one_page_and_counts_everyone(self):
+    def test_contributors_page_shows_one_page_and_counts_everyone(self):
         self.add_contributors(CONTRIBUTORS_PAGE_SIZE + 5)
         collection = self.rundb.userdb.user_cache
-        users, summary, num_users = _anonymous_contributors_list(collection)
-        self.assertEqual(len(users), CONTRIBUTORS_PAGE_SIZE)
-        self.assertEqual([user["_rank"] for user in users[:2]], [1, 2])
-        self.assertEqual(num_users, collection.count_documents({}))
+        users, summary = _anonymous_contributors_rows(collection)
+        self.assertEqual(len(users), collection.count_documents({}))
         self.assertEqual(
             summary["developers"],
             collection.count_documents({"tests": {"$gt": 0}}),
