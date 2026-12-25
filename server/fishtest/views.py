@@ -114,7 +114,6 @@ from fishtest.http.ui_cookies import (
     read_cookie_toggle_state,
     read_ui_cookies,
 )
-from fishtest.http.ui_pipeline import apply_http_cache
 from fishtest.nets import NetRefused, store_network, upload_slot
 from fishtest.run_cache import Prio
 from fishtest.schemas import (
@@ -407,7 +406,6 @@ class _ViewRouteConfig(TypedDict, total=False):
     require_csrf: bool
     require_primary: bool
     request_method: _RouteMethods
-    http_cache: int
     direct: bool
     login_required: Callable[[_ViewContext], bool]
 
@@ -590,7 +588,6 @@ async def _dispatch_view(
 
     if isinstance(result, Response):
         commit_session_response(request, session, shim, result)
-        apply_http_cache(result, cfg)
         if request.method == "GET":
             # Same URL can serve full page or htmx fragment depending on headers.
             _vary_on_fragment_headers(result)
@@ -616,7 +613,6 @@ async def _dispatch_view(
         response = HTMLResponse("", status_code=204)
 
     commit_session_response(request, session, shim, response)
-    apply_http_cache(response, cfg)
     if request.method == "GET":
         # Several UI endpoints return either full-page HTML or fragment HTML
         # for the same URL depending on the fragment-request headers.
@@ -4214,7 +4210,7 @@ def tests_view(request: _ViewContext) -> dict[str, Any] | RedirectResponse:  # n
 # === Router Registration ===
 
 # Each entry: (view_function, path, config_dict)
-# Config keys: renderer, require_csrf, require_primary, request_method, http_cache,
+# Config keys: renderer, require_csrf, require_primary, request_method,
 # login_required (a predicate over an anonymous request, called before the view)
 # Special: direct=True bypasses _dispatch_view
 # (for pure redirects, no DB/session needed)
