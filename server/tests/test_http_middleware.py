@@ -1,24 +1,10 @@
 # ruff: noqa: ANN201, ANN206, D100, D101, D102, INP001, PLC0415, PT009
 """Test HTTP middleware ordering and request behavior."""
 
-import os
 import unittest
 from typing import Any
 
 import test_support
-
-
-class _UserDbStub:
-    def __init__(self, *, blocked_username: str | None = None):
-        self._blocked_username = blocked_username
-
-    def get_blocked(self):
-        if self._blocked_username:
-            return [{"username": self._blocked_username, "blocked": True}]
-        return []
-
-    def is_current_session(self, session_data, username):
-        return True
 
 
 class _RunDbStub:
@@ -45,21 +31,6 @@ class TestHttpMiddleware(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.FastAPI, cls.TestClient = test_support.require_fastapi()
-
-    def setUp(self):
-        from fishtest.http.middleware import _blocked_cache
-
-        original_timestamp = _blocked_cache.timestamp
-        original_value = _blocked_cache.value
-
-        def _restore_cache_state():
-            _blocked_cache.timestamp = original_timestamp
-            _blocked_cache.value = original_value
-
-        self.addCleanup(_restore_cache_state)
-
-        _blocked_cache.timestamp = None
-        _blocked_cache.value = None
 
     def test_shutdown_guard_returns_503(self):
         rundb = _RunDbStub(shutdown=True)
@@ -121,42 +92,6 @@ class TestHttpMiddleware(unittest.TestCase):
         body = response.json()
         self.assertIn("error", body)
         self.assertIn("/api/request_task", body["error"])
-
-    def test_redirect_blocked_ui_users(self):
-        import json
-        from base64 import b64encode
-
-        from itsdangerous import TimestampSigner
-
-        from fishtest.http.cookie_session import SESSION_COOKIE_NAME, session_secret_key
-
-        os.environ.setdefault(
-            "FISHTEST_AUTHENTICATION_SECRET", test_support.TEST_AUTHENTICATION_SECRET
-        )
-
-        userdb = _UserDbStub(blocked_username="test_blocked_user")
-        rundb = _RunDbStub(userdb=userdb)
-
-        app = test_support.build_test_app(
-            rundb=rundb,
-            include_api=False,
-            include_views=False,
-        )
-
-        @app.get("/tests")
-        async def _tests():
-            return {"ok": True}
-
-        client = self.TestClient(app)
-        signer = TimestampSigner(session_secret_key())
-        data = b64encode(json.dumps({"user": "test_blocked_user"}).encode("utf-8"))
-        cookie_value = signer.sign(data).decode("utf-8")
-        client.cookies.set(SESSION_COOKIE_NAME, cookie_value)
-        response = client.get("/tests", follow_redirects=False)
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("/tests", response.headers.get("location", ""))
-        set_cookie = response.headers.get("set-cookie", "")
-        self.assertIn(f"{SESSION_COOKIE_NAME}=", set_cookie)
 
     def test_a_signed_cookie_that_is_not_a_json_object_starts_an_empty_session(
         self,
@@ -260,96 +195,41 @@ class TestHttpMiddlewareMongo(unittest.TestCase):
             close_conn=True,
         )
 
-    def _session_cookie(self, username: str) -> str:
-        import json
-        from base64 import b64encode
+    def test_a_session_follows_the_state_of_its_user(self):
+        from fastapi import Request
 
-        from itsdangerous import TimestampSigner
-
-        from fishtest.http.cookie_session import session_secret_key
-
-        signer = TimestampSigner(session_secret_key())
-        data = b64encode(json.dumps({"user": username}).encode("utf-8"))
-        return signer.sign(data).decode("utf-8")
-
-    def test_redirect_blocked_ui_users_with_real_userdb(self):
-        from fishtest.http.cookie_session import SESSION_COOKIE_NAME
-        from fishtest.http.middleware import _blocked_cache
-
-        username = "httpmwblocked"
-        self.rundb.userdb.users.delete_many({"username": username})
-        self.rundb.userdb.clear_cache()
-        _blocked_cache.timestamp = None
-        _blocked_cache.value = None
-
-        self.rundb.userdb.create_user(
-            username,
-            "test-middleware-password",
-            f"{username}@example.com",
-            "",
-        )
-        user = self.rundb.userdb.get_user(username)
-        user["pending"] = False
-        user["blocked"] = True
-        self.rundb.userdb.save_user(user)
-
+        username = "httpmwuser"
         app = test_support.build_test_app(
             rundb=self.rundb,
             include_api=False,
             include_views=False,
         )
 
-        @app.get("/tests")
-        async def _tests():
-            return {"ok": True}
+        @app.get("/page")
+        async def _page(request: Request):
+            return {"user": request.session.get("user")}
 
         client = self.TestClient(app)
-        client.cookies.set(SESSION_COOKIE_NAME, self._session_cookie(username))
-        response = client.get("/tests", follow_redirects=False)
+        test_support.ensure_active_user(self.rundb.userdb, username)
+        for state, user in (
+            ({"blocked": True}, None),
+            ({"blocked": False}, username),
+            ({"pending": True}, None),
+            ({"pending": False}, username),
+        ):
+            with self.subTest(state=state):
+                # The write of another instance, which clears no cache of this one.
+                self.rundb.userdb.users.update_one(
+                    {"username": username},
+                    {"$set": state},
+                )
+                test_support.authenticate_client(client, username=username)
 
-        self.assertEqual(response.status_code, 302)
-        self.assertTrue(response.headers.get("location", "").endswith("/tests"))
-        set_cookie = response.headers.get("set-cookie", "").lower()
-        self.assertIn(f"{SESSION_COOKIE_NAME}=null", set_cookie)
+                response = client.get("/page", follow_redirects=False)
 
-    def test_allows_non_blocked_ui_user_with_real_userdb(self):
-        from fishtest.http.cookie_session import SESSION_COOKIE_NAME
-        from fishtest.http.middleware import _blocked_cache
-
-        username = "httpmwallowed"
-        self.rundb.userdb.users.delete_many({"username": username})
-        self.rundb.userdb.clear_cache()
-        _blocked_cache.timestamp = None
-        _blocked_cache.value = None
-
-        self.rundb.userdb.create_user(
-            username,
-            "test-middleware-password",
-            f"{username}@example.com",
-            "",
-        )
-        user = self.rundb.userdb.get_user(username)
-        user["pending"] = False
-        user["blocked"] = False
-        self.rundb.userdb.save_user(user)
-
-        app = test_support.build_test_app(
-            rundb=self.rundb,
-            include_api=False,
-            include_views=False,
-        )
-
-        @app.get("/tests")
-        async def _tests():
-            return {"ok": True}
-
-        client = self.TestClient(app)
-        client.cookies.set(SESSION_COOKIE_NAME, self._session_cookie(username))
-        response = client.get("/tests")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"ok": True})
-
-
-if __name__ == "__main__":
-    unittest.main()
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), {"user": user})
+                self.assertEqual(
+                    "fishtest_session=null" in response.headers["set-cookie"],
+                    user is None,
+                )

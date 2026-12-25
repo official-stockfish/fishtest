@@ -14,7 +14,6 @@ from fishtest.app import _require_secrets, _require_single_worker_on_primary
 from fishtest.http import cookie_session, jinja
 from fishtest.http import settings as http_settings
 from fishtest.http.errors import _WORKER_API_PATHS
-from fishtest.http.middleware import _get_blocked_cached
 from fishtest.http.settings import AUTHENTICATION_SECRET, GH_TOKEN, AppSettings
 from fishtest.http.template_helpers import build_tasks_rows, tests_run_setup
 
@@ -340,47 +339,6 @@ class RuntimeInvariantTests(unittest.TestCase):
 class ErrorHandlerWorkerPathsTests(unittest.TestCase):
     def test_worker_paths_source_of_truth(self):
         self.assertEqual(set(WORKER_API_PATHS), set(_WORKER_API_PATHS))
-
-
-class BlockedUserCacheTests(unittest.TestCase):
-    @staticmethod
-    def _restore_blocked_cache(cache_obj, timestamp, value):
-        cache_obj.timestamp = timestamp
-        cache_obj.value = value
-
-    def test_blocked_cache_uses_ttl(self):
-        from fishtest.http.middleware import _blocked_cache
-
-        original_timestamp = _blocked_cache.timestamp
-        original_value = _blocked_cache.value
-        self.addCleanup(
-            self._restore_blocked_cache,
-            _blocked_cache,
-            original_timestamp,
-            original_value,
-        )
-
-        _blocked_cache.timestamp = None
-        _blocked_cache.value = None
-
-        class FakeUserDb:
-            def __init__(self):
-                self.calls = 0
-
-            def get_blocked(self):
-                self.calls += 1
-                return [{"username": "u", "blocked": True}]
-
-        userdb = FakeUserDb()
-
-        with mock.patch("time.monotonic", side_effect=[1.0, 1.5, 5.0]):
-            first = _get_blocked_cached(userdb)
-            second = _get_blocked_cached(userdb)
-            third = _get_blocked_cached(userdb)
-
-        self.assertEqual(first, second)
-        self.assertEqual(first, third)
-        self.assertEqual(userdb.calls, 2)
 
 
 class TasksPgnLinkVisibilityTests(unittest.TestCase):

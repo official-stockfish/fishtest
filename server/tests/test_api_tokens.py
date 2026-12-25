@@ -112,10 +112,6 @@ class _TokenTestCase(UiUserTestCase):
             {"username": username},
             {"$set": {"blocked": blocked}},
         )
-        if not blocked:
-            # The blocked-user caches would keep the block for up to 2 s and end
-            # the session of the next test that logs this user in.
-            test_support.forget_blocked_users(self.userdb)
 
 
 class TestApiTokenStore(_TokenTestCase):

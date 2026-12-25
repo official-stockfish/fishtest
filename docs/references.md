@@ -117,10 +117,10 @@ Current middleware stack (all are pure ASGI):
 - Installation order in `app.add_middleware(...)`:
     `HeadMethodMiddleware` -> `ShutdownGuardMiddleware` ->
     `AttachRequestStateMiddleware` ->
-    `RejectNonPrimaryWorkerApiMiddleware` -> `RedirectBlockedUiUsersMiddleware` ->
+    `RejectNonPrimaryWorkerApiMiddleware` -> `ClearInvalidSessionMiddleware` ->
     `FishtestSessionMiddleware`
 - Runtime order (outermost -> innermost):
-    `FishtestSessionMiddleware` -> `RedirectBlockedUiUsersMiddleware` ->
+    `FishtestSessionMiddleware` -> `ClearInvalidSessionMiddleware` ->
     `RejectNonPrimaryWorkerApiMiddleware` -> `AttachRequestStateMiddleware` ->
     `ShutdownGuardMiddleware` -> `HeadMethodMiddleware`
 
@@ -635,7 +635,7 @@ validation fails.
 | `test_http_dependencies.py` | Request-state dependency wiring |
 | `test_http_errors.py` | API vs UI error shaping |
 | `test_http_helpers.py` | Jinja/static helpers and shared HTTP utilities |
-| `test_http_middleware.py` | Middleware behavior and blocked-user flow |
+| `test_http_middleware.py` | Middleware behavior, and the session of a blocked or pending user |
 | `test_http_settings.py` | Runtime settings and environment parsing |
 | `test_http_ui_session_semantics.py` | Session commit and UI CSRF semantics |
 | `test_nn.py` | Neural network upload and listing |
