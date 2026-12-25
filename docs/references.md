@@ -342,8 +342,8 @@ both rules.
 asset is pinned and protected with SRI.
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/diff@9.0.0/dist/diff.min.js"
-    integrity="sha256-tRqdKIXywJDcl7mBAnOV9+fmVYpGx1rjdH2yZ5E6ias="
+<script src="https://cdn.jsdelivr.net/npm/diff@10.0.1/dist/diff.min.js"
+    integrity="sha256-aFyS9mFCIVl4AXAFDSnCiLS3Vjlp7yOpPG5mUBj6+8g="
     crossorigin="anonymous"
     referrerpolicy="no-referrer"></script>
 ```
