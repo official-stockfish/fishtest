@@ -17,7 +17,6 @@ from fishtest.http.errors import _WORKER_API_PATHS
 from fishtest.http.middleware import _get_blocked_cached
 from fishtest.http.settings import AUTHENTICATION_SECRET, GH_TOKEN, AppSettings
 from fishtest.http.template_helpers import build_tasks_rows, tests_run_setup
-from fishtest.http.ui_pipeline import apply_http_cache
 
 
 class TemplateRequestStaticUrlTests(unittest.TestCase):
@@ -382,24 +381,6 @@ class BlockedUserCacheTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(first, third)
         self.assertEqual(userdb.calls, 2)
-
-
-class HttpCacheHeaderTests(unittest.TestCase):
-    def test_sets_header_when_missing_and_numeric(self):
-        response = Response()
-        result = apply_http_cache(response, {"http_cache": 60})
-        self.assertIs(result, response)
-        self.assertEqual(response.headers.get("Cache-Control"), "private, max-age=60")
-
-    def test_preserves_existing_cache_control(self):
-        response = Response(headers={"Cache-Control": "no-store"})
-        apply_http_cache(response, {"http_cache": 60})
-        self.assertEqual(response.headers.get("Cache-Control"), "no-store")
-
-    def test_ignores_non_int_coercible_value(self):
-        response = Response()
-        apply_http_cache(response, {"http_cache": "not-a-number"})
-        self.assertIsNone(response.headers.get("Cache-Control"))
 
 
 class TasksPgnLinkVisibilityTests(unittest.TestCase):

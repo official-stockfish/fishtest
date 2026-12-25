@@ -29,7 +29,6 @@ Config keys:
 | `require_csrf` | bool | Enforce CSRF validation on POST |
 | `require_primary` | bool | Reject POST on non-primary instance (503) |
 | `request_method` | string or tuple | Allowed HTTP methods (default: GET) |
-| `http_cache` | int | `Cache-Control: private, max-age=` seconds; not for a route that writes UI cookies, because a stored response does not write them |
 | `direct` | bool | Bypass `_dispatch_view` (for pure redirects) |
 | `login_required` | callable | Predicate over an anonymous request; when it holds, `_dispatch_view` answers without calling the handler (see "Anonymous access") |
 
@@ -333,20 +332,18 @@ following steps in order:
    sync handler body in the threadpool.
 8. **Response passthrough** -- if the handler returns a `Response` (a
    redirect, an htmx fragment, an `HTMLResponse`), it is returned as is,
-   with the session commit, the HTTP cache headers, and on GET the `Vary`
-   tokens and a default `Cache-Control: no-cache, private`.
+   with the session commit, and on GET the `Vary` tokens and a default
+   `Cache-Control: no-cache, private`.
 9. **Template rendering** -- a `response_status` of 204 returns an empty 204;
    otherwise, if `renderer` is set, `render_template_to_response()` renders the
    Jinja2 template with the handler's dict, and a route without a renderer
    returns an empty 204.
 10. **Session commit** -- `commit_session_response()` applies remember/forget
     flags to the cookie.
-11. **HTTP cache headers** -- `apply_http_cache()` sets `Cache-Control` if
-    configured.
-12. **Vary header** -- one token per header the fragment decision reads is
+11. **Vary header** -- one token per header the fragment decision reads is
     appended to every GET response (see htmx fragment dispatch above), with a
     default `Cache-Control: no-cache, private`.
-13. **Response headers** -- custom headers from the handler are propagated.
+12. **Response headers** -- custom headers from the handler are propagated.
 
 ## Session handling
 
