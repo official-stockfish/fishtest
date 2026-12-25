@@ -152,7 +152,6 @@ from fishtest.views_finished import get_paginated_finished_runs
 from fishtest.views_helpers import (
     _ANONYMOUS_RESULT_LIMIT_HARD,
     _SORT_ORDER_VALUES,
-    ANONYMOUS_SORTED_LISTS_MAX,
     FRAGMENT_REQUEST_HEADERS,
     _anonymous_list_snapshot,
     _append_no_store_headers,
@@ -1596,24 +1595,6 @@ def _anonymous_nns_rows(
     return _read_nns_rows(rundb, master_only=master_only)
 
 
-@_anonymous_list_snapshot(maxsize=ANONYMOUS_SORTED_LISTS_MAX)
-def _anonymous_nns_list(
-    rundb: Any,  # noqa: ANN401
-    *,
-    master_only: bool,
-    sort_param: str = "time",
-    order_param: str = "desc",
-) -> _NnsList:
-    """Return one sorted first page, from the read every sort shares."""
-    return _nns_list(
-        _anonymous_nns_rows(rundb, master_only=master_only),
-        sort_param=sort_param,
-        order_param=order_param,
-        view_param="paged",
-        page_idx=0,
-    )
-
-
 def nns(request: _ViewContext) -> dict[str, Any] | Response:  # noqa: C901, PLR0912
     user = request.params.get("user", "")
     network_name = request.params.get("network_name", "")
@@ -1664,25 +1645,21 @@ def nns(request: _ViewContext) -> dict[str, Any] | Response:  # noqa: C901, PLR0
         and view_param == "paged"
         and page_idx == 0
     ):
-        nns_list = _anonymous_nns_list(
+        rows = _anonymous_nns_rows(request.rundb, master_only=master_only)
+    else:
+        rows = _read_nns_rows(
             request.rundb,
             master_only=master_only,
-            sort_param=sort_param,
-            order_param=order_param,
+            user=user,
+            network_name=network_name,
         )
-    else:
-        nns_list = _nns_list(
-            _read_nns_rows(
-                request.rundb,
-                master_only=master_only,
-                user=user,
-                network_name=network_name,
-            ),
-            sort_param=sort_param,
-            order_param=order_param,
-            view_param=view_param,
-            page_idx=page_idx,
-        )
+    nns_list = _nns_list(
+        rows,
+        sort_param=sort_param,
+        order_param=order_param,
+        view_param=view_param,
+        page_idx=page_idx,
+    )
     num_nns = nns_list["num_nns"]
 
     query_dict = {
@@ -2279,38 +2256,19 @@ def _ranked_contributors(users: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{**user, "_rank": idx} for idx, user in enumerate(users, start=1)]
 
 
-def _read_contributors_list(
+def _read_contributors_rows(
     collection: Any,  # noqa: ANN401
-    *,
-    sort_key: str,
-    reverse: bool,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Return every user, sorted and ranked, and the summary of all of them."""
+    """Read every user and summarize them."""
     users = list(collection.find())
-    ordered = _sorted_contributors(users, sort_key=sort_key, reverse=reverse)
-    return _ranked_contributors(ordered), build_contributors_summary(users)
+    return users, build_contributors_summary(users)
 
 
 @_anonymous_list_snapshot(maxsize=2)
 def _anonymous_contributors_rows(
     collection: Any,  # noqa: ANN401
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    users = list(collection.find())
-    return users, build_contributors_summary(users)
-
-
-@_anonymous_list_snapshot(maxsize=ANONYMOUS_SORTED_LISTS_MAX)
-def _anonymous_contributors_list(
-    collection: Any,  # noqa: ANN401
-    *,
-    sort_key: str = _CONTRIBUTORS_SORT_MAP[_CONTRIBUTORS_DEFAULT_SORT][0],
-    reverse: bool = _CONTRIBUTORS_SORT_MAP[_CONTRIBUTORS_DEFAULT_SORT][1],
-) -> tuple[list[dict[str, Any]], dict[str, Any], int]:
-    """Return one sorted first page, from the read every sort shares."""
-    users, summary = _anonymous_contributors_rows(collection)
-    ordered = _sorted_contributors(users, sort_key=sort_key, reverse=reverse)
-    page = _ranked_contributors(ordered[:_CONTRIBUTORS_PAGE_SIZE])
-    return page, summary, len(users)
+    return _read_contributors_rows(collection)
 
 
 def _contributors_common(  # noqa: C901, PLR0912, PLR0915
@@ -2345,18 +2303,13 @@ def _contributors_common(  # noqa: C901, PLR0912, PLR0915
         and view_param == "paged"
         and page_idx == 0
     ):
-        users_list, summary, num_users = _anonymous_contributors_list(
-            collection,
-            sort_key=sort_key,
-            reverse=reverse,
-        )
+        users, summary = _anonymous_contributors_rows(collection)
     else:
-        users_list, summary = _read_contributors_list(
-            collection,
-            sort_key=sort_key,
-            reverse=reverse,
-        )
-        num_users = len(users_list)
+        users, summary = _read_contributors_rows(collection)
+    users_list = _ranked_contributors(
+        _sorted_contributors(users, sort_key=sort_key, reverse=reverse),
+    )
+    num_users = len(users_list)
 
     findme = request.params.get("findme", "").strip()
     username = request.authenticated_userid

@@ -569,15 +569,15 @@ with every other such request:
 | `/tests` | Unfinished runs with their totals, and the first page of finished runs with their count |
 | `/tests/finished` | The first page of finished runs with their count, one snapshot per tab |
 | `/tests/machines` | Every worker row, for any sort |
-| `/nns` | The catalog and the summary per `master_only` value, and the first page per sort |
-| `/contributors`, `/contributors/monthly` | The users and the summary, and the first page per sort |
+| `/nns` | The catalog and the summary per `master_only` value, for any sort |
+| `/contributors`, `/contributors/monthly` | The users and the summary, for any sort |
 | `/actions` | The rows per event choice, and the first page per sort |
 
 Each process reads a snapshot at most once per `ANONYMOUS_LIST_TTL_S` seconds. A
-sorted first page comes from a read that is itself a snapshot, so an anonymous
-client can see a list up to twice that old. Requests that arrive during the read
-wait for it. A logged-in user reads fresh data on every request, and so does every
-request for `/tests/user/{username}`.
+sorted `/actions` page comes from a read that is itself a snapshot, so an
+anonymous client can see it up to twice that old. Requests that arrive during the
+read wait for it. A logged-in user reads fresh data on every request, and so does
+every request for `/tests/user/{username}`.
 
 A snapshot holds no per-visitor state. The CSRF token, flash messages, and the
 theme, toggle, and filter cookies apply to each response, and the `Cache-Control`
