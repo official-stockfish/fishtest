@@ -243,6 +243,18 @@ class TestMachinesViews(UiUserTestCase):
         self.assertNotIn("PageUser000", response.text)
         self.assertIn("/tests/machines?page=1&amp;sort=machine", response.text)
 
+    def test_a_repeated_request_reaches_the_server_and_saves_its_choices(self):
+        for query in ("", "linux", ""):
+            response = self.client.get(f"/tests/machines?sort=machine&q={query}")
+
+            self.assertEqual(response.headers["cache-control"], "no-cache, private")
+            self.assertTrue(
+                any(
+                    header.startswith(f"machines_q={query};")
+                    for header in response.headers.get_list("set-cookie")
+                ),
+            )
+
     def test_tests_machines_compiler_and_python_sort_are_version_aware(self):
         now = datetime.now(UTC)
 

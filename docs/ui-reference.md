@@ -29,7 +29,7 @@ Config keys:
 | `require_csrf` | bool | Enforce CSRF validation on POST |
 | `require_primary` | bool | Reject POST on non-primary instance (503) |
 | `request_method` | string or tuple | Allowed HTTP methods (default: GET) |
-| `http_cache` | int | `Cache-Control: private, max-age=` seconds |
+| `http_cache` | int | `Cache-Control: private, max-age=` seconds; not for a route that writes UI cookies, because a stored response does not write them |
 | `direct` | bool | Bypass `_dispatch_view` (for pure redirects) |
 | `login_required` | callable | Predicate over an anonymous request; when it holds, `_dispatch_view` answers without calling the handler (see "Anonymous access") |
 
@@ -63,7 +63,7 @@ but generic `OPTIONS` is not part of the UI route contract and returns `405`.
 | `/tests/live_elo/{id}` | GET | `tests_live_elo` | `tests_live_elo.html.j2` | Live Elo page + dual-scale gauge |
 | `/tests/stats/{id}` | GET | `tests_stats` | `tests_stats.html.j2` | HX: `tests_stats_content_fragment.html.j2`; active runs poll with the dedicated stats-page interval and visibility-aware refresh |
 | `/tests/tasks/{id}` | GET | `tests_tasks` | `tasks_content_fragment.html.j2` | Fragment-only; updates the scrolling task table body and refreshes fixed controls/pagination OOB, with server-side sorting for every visible task column, one combined worker/info search filter, and 25-row pagination |
-| `/tests/machines` | GET | `tests_machines` | `machines_fragment.html.j2` | Fragment-only, login-only, 10s private cache |
+| `/tests/machines` | GET | `tests_machines` | `machines_fragment.html.j2` | Fragment-only, login-only |
 | `/tests/live_elo_update/{id}` | GET | `live_elo_update` | `live_elo_fragment.html.j2` | Fragment-only (OOB) |
 | `/tests/finished` | GET | `tests_finished` | `tests_finished.html.j2` | HX: `tests_finished_results_fragment` |
 | `/tests/user/{username}` | GET | `tests_user` | `tests_user.html.j2` | HX: `tests_user_content_fragment`; for a logged-in user, page 1 live run tables poll the same route via `?live=run_tables` |
