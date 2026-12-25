@@ -2,6 +2,7 @@
 
 import unittest
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import test_support
@@ -79,6 +80,7 @@ class _RequestStub:
     ) -> None:
         self.params = params or {}
         self.authenticated_userid = authenticated_userid
+        self.raw_request = SimpleNamespace(scope={"scheme": "https"})
         self.response_headerlist: list[tuple[str, str]] = []
         self.rundb = _RunDbStub(machines)
 
@@ -190,6 +192,8 @@ class TestsMachinesEntryPointTests(unittest.TestCase):
                 f"max-age={UI_STATE_COOKIE_MAX_AGE_SECONDS}",
                 cookie_header,
             )
+            self.assertTrue(cookie_header.startswith("__Host-machines_"))
+            self.assertTrue(cookie_header.endswith("; Secure"))
 
 
 class TestMachinesViews(UiUserTestCase):

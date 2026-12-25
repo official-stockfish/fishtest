@@ -43,6 +43,7 @@ from fishtest.http.settings import (
     API_TOKEN_RATE_PER_SECOND,
     SESSION_REMEMBER_ME_MAX_AGE_SECONDS,
 )
+from fishtest.http.ui_cookies import read_ui_cookies
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -407,7 +408,7 @@ def build_template_context(
         "pending_users_count": pending_users_count,
         "static_url": static_url,
         "theme_color": None,
-        "theme": request.cookies.get("theme", ""),
+        "theme": read_ui_cookies(request).get("theme", ""),
         "urls": {
             "home": "/",
             "login": "/login",

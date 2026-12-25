@@ -451,7 +451,12 @@ The UI uses two cookie families with different ownership and lifecycles:
 
 UI state cookies are intentionally separate from the signed session payload.
 They are written through shared server or browser helpers because they do not
-carry authentication state:
+carry authentication state. Both helpers set `path=/` and `SameSite=Lax`. On a
+page loaded over HTTPS, they also set `Secure` and start the name with
+`__Host-`, as in `__Host-theme`, and no other name is read. A browser takes a
+[`__Host-` cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes)
+from this host only. The server reads the scheme as it does for the session
+cookie, from `X-Forwarded-Proto` first. The names without the prefix:
 
 - `theme` is written through `writeUiCookie()` in `static/js/application.js`
    and controls light or dark presentation. The same cookie is read during
@@ -788,8 +793,8 @@ Behavior notes:
 - The panel header count updates to show both total and filtered counts
   when a filter is active: "Active - N (M) tests".
 - Filter state is persisted in the `active_run_filters` cookie using the shared
-   long-lived UI-cookie policy (`path=/`, `SameSite=Lax`). When all checkboxes
-   are checked the cookie is cleared.
+   long-lived UI-cookie policy. When all checkboxes are checked the cookie is
+   cleared.
 - On page reload, `/tests` restores the cookie-backed filter state in the first
    HTML response, including the checkbox state, filtered count text, and initial
    row-hide CSS. Hidden categories therefore do not flash briefly before the
