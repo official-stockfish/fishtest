@@ -4377,7 +4377,6 @@ _VIEW_ROUTES: list[_ViewRoute] = [
         "/tests/machines",
         {
             "renderer": "machines_fragment.html.j2",
-            "http_cache": 10,
             "login_required": _login_for_workers,
         },
     ),

@@ -432,9 +432,9 @@ class TestAuthenticatedPages(_GateTestCase):
         response = self.client.get(f"/tests/view/{self._create_run()}")
         self.assertIn('id="tasks-button"', response.text)
 
-    def test_workers_fragment_is_only_cached_by_the_browser(self):
+    def test_no_cache_answers_for_the_workers_fragment(self):
         response = self.assert_served("/tests/machines")
-        self.assertEqual(response.headers["cache-control"], "private, max-age=10")
+        self.assertEqual(response.headers["cache-control"], "no-cache, private")
 
     def test_page_past_any_int_does_not_fail(self):
         for page in ("\u00b2", "1" * 5000, "9" * 7):
