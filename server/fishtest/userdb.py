@@ -166,7 +166,6 @@ class UserDb:
 
     def clear_cache(self):
         self.get_pending.cache_clear()
-        self.get_blocked.cache_clear()
         self.find_by_username.cache_clear()
         self.get_usernames.cache_clear()
 
@@ -385,7 +384,6 @@ class UserDb:
     def get_pending(self):
         return list(self.users.find({"pending": True}, sort=[("_id", ASCENDING)]))
 
-    @lru_cache(expiration=1, refresh=False)
     def get_blocked(self):
         return list(self.users.find({"blocked": True}, sort=[("_id", ASCENDING)]))
 

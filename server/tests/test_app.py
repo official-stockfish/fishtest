@@ -88,7 +88,7 @@ class TestHttpApp(unittest.TestCase):
             self.assertIn("ShutdownGuardMiddleware", middleware_names)
             self.assertIn("AttachRequestStateMiddleware", middleware_names)
             self.assertIn("RejectNonPrimaryWorkerApiMiddleware", middleware_names)
-            self.assertIn("RedirectBlockedUiUsersMiddleware", middleware_names)
+            self.assertIn("ClearInvalidSessionMiddleware", middleware_names)
 
             client = TestClient(app)
             response = client.get("/", follow_redirects=False)

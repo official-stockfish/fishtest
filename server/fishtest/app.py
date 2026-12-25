@@ -40,8 +40,8 @@ from fishtest.http.cookie_session import (
 from fishtest.http.errors import install_error_handlers
 from fishtest.http.middleware import (
     AttachRequestStateMiddleware,
+    ClearInvalidSessionMiddleware,
     HeadMethodMiddleware,
-    RedirectBlockedUiUsersMiddleware,
     RejectNonPrimaryWorkerApiMiddleware,
     ShutdownGuardMiddleware,
 )
@@ -236,7 +236,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         cast("MiddlewareFactory", RejectNonPrimaryWorkerApiMiddleware),
     )
-    app.add_middleware(cast("MiddlewareFactory", RedirectBlockedUiUsersMiddleware))
+    app.add_middleware(cast("MiddlewareFactory", ClearInvalidSessionMiddleware))
     app.add_middleware(
         cast("MiddlewareFactory", FishtestSessionMiddleware),
         secret_key=session_secret_key,

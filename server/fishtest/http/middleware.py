@@ -7,13 +7,11 @@ testable.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
-from threading import Lock
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse
+from starlette.responses import JSONResponse, PlainTextResponse
 
 from fishtest.api import PRIMARY_ONLY_WORKER_API_PATHS
 from fishtest.http.cookie_session import (
@@ -22,61 +20,6 @@ from fishtest.http.cookie_session import (
 
 if TYPE_CHECKING:
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
-
-
-_BLOCKED_CACHE_TTL_SECONDS = 2.0
-
-
-class _BlockedUserDb(Protocol):
-    def get_blocked(self) -> list[dict[str, object]]:
-        """Return blocked users from the data store."""
-
-    def is_current_session(
-        self,
-        session_data: dict[str, object],
-        username: str,
-    ) -> bool:
-        """Return whether a session belongs to an active user and current password."""
-
-
-@dataclass
-class _BlockedCache:
-    timestamp: float | None = None
-    value: list[dict[str, object]] | None = None
-    lock: Lock = field(default_factory=Lock)
-
-
-_blocked_cache = _BlockedCache()
-
-
-def _get_blocked_cached(userdb: _BlockedUserDb) -> list[dict[str, object]]:
-    now = time.monotonic()
-    with _blocked_cache.lock:
-        if (
-            _blocked_cache.timestamp is not None
-            and _blocked_cache.value is not None
-            and now - _blocked_cache.timestamp < _BLOCKED_CACHE_TTL_SECONDS
-        ):
-            return _blocked_cache.value
-
-    # Fetch outside the lock to keep lock hold time short.
-    blocked = list(userdb.get_blocked())
-
-    with _blocked_cache.lock:
-        if (
-            _blocked_cache.timestamp is not None
-            and _blocked_cache.value is not None
-            and now - _blocked_cache.timestamp < _BLOCKED_CACHE_TTL_SECONDS
-        ):
-            return _blocked_cache.value
-
-        _blocked_cache.value = blocked
-        _blocked_cache.timestamp = now
-        return _blocked_cache.value
-
-
-async def _get_blocked_cached_async(userdb: _BlockedUserDb) -> list[dict[str, object]]:
-    return await run_in_threadpool(_get_blocked_cached, userdb)
 
 
 def _external_base_url_from_request(request: Request) -> str:
@@ -231,11 +174,11 @@ class AttachRequestStateMiddleware:
         await self.app(scope, receive, send)
 
 
-class RedirectBlockedUiUsersMiddleware:
-    """End the session of a blocked user, and of a session that is no longer valid.
+class ClearInvalidSessionMiddleware:
+    """Empty a session that is no longer valid.
 
-    A blocked user is redirected. A session from before the last password change,
-    or of a removed user, continues as an anonymous request, so a public page stays
+    The session of a blocked, pending or removed user, or one from before the last
+    password change, continues as an anonymous request, so a public page stays
     served and a login-only route meets its usual answer.
     """
 
@@ -244,7 +187,7 @@ class RedirectBlockedUiUsersMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Invalidate a session that is blocked or no longer valid."""
+        """Check the user and the password of a logged-in session."""
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return
@@ -268,20 +211,6 @@ class RedirectBlockedUiUsersMiddleware:
         username = authenticated_user_from_data(session_data)
         if not username:
             await self.app(scope, receive, send)
-            return
-
-        blocked_users = await _get_blocked_cached_async(userdb)
-        is_blocked = any(
-            isinstance(user, dict)
-            and user.get("username") == username
-            and user.get("blocked")
-            for user in blocked_users
-        )
-        if is_blocked:
-            session_data.clear()
-            scope["session_force_clear"] = True
-            response = RedirectResponse(url="/tests", status_code=302)
-            await response(scope, receive, send)
             return
 
         current = await run_in_threadpool(

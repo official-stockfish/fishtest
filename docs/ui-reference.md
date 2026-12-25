@@ -394,14 +394,14 @@ Every request with a logged-in session compares the stamp with the current
 password in the database, so a change reaches every instance at once. A session
 that does not match counts as logged out:
 
-- On page routes, `RedirectBlockedUiUsersMiddleware` empties it, and the request
+- On page routes, `ClearInvalidSessionMiddleware` empties it, and the request
   continues as an anonymous request.
 - On `/api`, `ApiRequestShim.authenticated_userid` treats it as no login.
 
 Changing the password on `/user` ends every other session of that user, and the
 browser that made the change stays logged in. A password written directly to the
-database ends all of them. The session of a removed user, and a session with no
-stamp, also count as logged out.
+database ends all of them. The session of a blocked, pending or removed user, and
+a session with no stamp, also count as logged out.
 
 Logging out clears the cookie in that browser. It does not end a copy of the
 cookie held elsewhere, which stays valid until the password changes.
@@ -834,8 +834,8 @@ Behavior notes:
    pagination controls.
 - `q` performs case-insensitive substring matching on username only.
 - User-management filtering stays on the userdb path: the base list comes from
-   `request.userdb.get_users()`, while pending/blocked subsets come from the
-   cached `get_pending()` / `get_blocked()` helpers.
+   `request.userdb.get_users()`, while pending/blocked subsets come from
+   `get_pending()` (cached for 1 s) and `get_blocked()`.
 - htmx requests target `#user-management-content` and keep URL state via
    `hx-push-url="true"`.
 - The outer GET form keeps `sort`, `order`, and `view` in hidden inputs.

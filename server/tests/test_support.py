@@ -114,8 +114,8 @@ def build_test_app(*, rundb: Any, include_api: bool, include_views: bool):
         from fishtest.http.errors import install_error_handlers
         from fishtest.http.middleware import (
             AttachRequestStateMiddleware,
+            ClearInvalidSessionMiddleware,
             HeadMethodMiddleware,
-            RedirectBlockedUiUsersMiddleware,
             ShutdownGuardMiddleware,
         )
         from fishtest.http.session_middleware import FishtestSessionMiddleware
@@ -136,7 +136,7 @@ def build_test_app(*, rundb: Any, include_api: bool, include_views: bool):
     app.add_middleware(HeadMethodMiddleware)
     app.add_middleware(ShutdownGuardMiddleware)
     app.add_middleware(AttachRequestStateMiddleware)
-    app.add_middleware(RedirectBlockedUiUsersMiddleware)
+    app.add_middleware(ClearInvalidSessionMiddleware)
     app.add_middleware(
         FishtestSessionMiddleware,
         secret_key=session_secret_key,
@@ -208,9 +208,6 @@ def make_test_client(*, rundb: Any, include_api: bool, include_views: bool):
     from fishtest.userdb import failed_logins
 
     failed_logins.clear()
-    # A block a test wrote to the database stays cached for up to 2 s; each
-    # client starts from the database, so no test inherits another's block.
-    forget_blocked_users(rundb.userdb)
     return TestClient(app)
 
 
@@ -242,14 +239,6 @@ def ensure_active_user(userdb: Any, username: str) -> str:
         userdb.users.update_one({"username": username}, {"$set": {"pending": False}})
         userdb.clear_cache()
     return userdb.users.find_one({"username": username})["password"]
-
-
-def forget_blocked_users(userdb: Any) -> None:
-    """Drop the cached lists of blocked users, as their expiry does."""
-    from fishtest.http import middleware
-
-    userdb.get_blocked.cache_clear()
-    middleware._blocked_cache.timestamp = None
 
 
 def authenticate_client(client: Any, *, username: str) -> None:
