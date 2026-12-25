@@ -59,6 +59,11 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["fishtest"]
 
+[tool.uv]
+# awscli caps docutils at 0.19, which has known vulnerabilities. It only renders
+# the pages of `aws help` with it.
+override-dependencies = ["docutils>=0.23.1"]
+
 [tool.ruff]
 target-version = "py315"
 force-exclude = true
