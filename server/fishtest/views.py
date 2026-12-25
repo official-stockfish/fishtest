@@ -112,6 +112,7 @@ from fishtest.http.ui_cookies import (
     read_cookie_bool,
     read_cookie_text,
     read_cookie_toggle_state,
+    read_ui_cookies,
 )
 from fishtest.http.ui_pipeline import apply_http_cache
 from fishtest.nets import NetRefused, store_network, upload_slot
@@ -446,7 +447,7 @@ class _ViewContext:
         self.POST = post or {}
         self.params = request.query_params
         self.query_params = request.query_params
-        self.cookies = request.cookies
+        self.cookies = read_ui_cookies(request)
         self.headers = request.headers
         self.method = request.method
         self.matchdict = matchdict or {}

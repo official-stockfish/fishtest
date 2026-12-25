@@ -3,6 +3,10 @@ const fishtestBroadcastKey = "fishtest_broadcast";
 let broadcastDispatch = {
   logout_: logout_,
 };
+// The prefix and the attributes that http/ui_cookies.py gives to a UI cookie.
+const uiCookiePrefix = location.protocol === "https:" ? "__Host-" : "";
+const uiCookieAttributes =
+  "path=/; SameSite=Lax" + (uiCookiePrefix ? "; Secure" : "");
 
 // Application main function
 (async () => {
@@ -86,7 +90,7 @@ function readUiCookie(cookieName) {
     return "";
   }
 
-  const key = `${cookieName}=`;
+  const key = `${uiCookiePrefix}${cookieName}=`;
   const cookiePart = document.cookie
     .split(";")
     .map((part) => part.trim())
@@ -113,14 +117,14 @@ function writeUiCookie(name, value, maxAgeSeconds) {
     return;
   }
   // Keep UI state cookies available across all pages that reuse the same panels.
-  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${maxAge}; SameSite=Lax`;
+  document.cookie = `${uiCookiePrefix}${name}=${encodeURIComponent(value)}; max-age=${maxAge}; ${uiCookieAttributes}`;
 }
 
 function clearUiCookie(name) {
   if (!name) {
     return;
   }
-  document.cookie = `${name}=; path=/; max-age=0; SameSite=Lax`;
+  document.cookie = `${uiCookiePrefix}${name}=; max-age=0; ${uiCookieAttributes}`;
 }
 
 function syncCheckboxUiCookie(checkbox) {

@@ -7,8 +7,13 @@ preserving the existing raw ``Set-Cookie`` append behavior used by the UI.
 from __future__ import annotations
 
 from collections.abc import Mapping, MutableSequence
-from typing import Any, Final, Protocol, cast
+from typing import TYPE_CHECKING, Any, Final, Protocol, cast
 from urllib.parse import quote, unquote
+
+from fishtest.http.session_middleware import _is_https_scope
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
 
 ACTIVE_RUN_FILTERS_COOKIE_NAME: Final[str] = "active_run_filters"
 ACTIVE_RUN_FILTERS_PANEL_COOKIE_NAME: Final[str] = "active_run_filters_panel"
@@ -30,6 +35,8 @@ TASKS_STATE_COOKIE_NAME: Final[str] = "tasks_state"
 TASKS_VIEW_COOKIE_NAME: Final[str] = "tasks_view"
 THEME_COOKIE_NAME: Final[str] = "theme"
 
+# Starts the names on HTTPS. A browser takes such a cookie from this host only.
+HOST_ONLY_COOKIE_PREFIX: Final[str] = "__Host-"
 UI_COOKIE_PATH: Final[str] = "/"
 UI_COOKIE_SAMESITE: Final[str] = "Lax"
 
@@ -44,6 +51,9 @@ class _CookieReader(Protocol):
 
 class _CookieWriter(_CookieReader, Protocol):
     @property
+    def raw_request(self) -> Request: ...
+
+    @property
     def response_headerlist(self) -> MutableSequence[tuple[str, str]]: ...
 
 
@@ -53,13 +63,30 @@ def _cookie_source(source: _CookieReader | Mapping[str, Any]) -> Mapping[str, An
     return source.cookies
 
 
-def build_ui_cookie_header(name: str, value: str, *, max_age_seconds: int) -> str:
+def read_ui_cookies(request: Request) -> dict[str, str]:
+    """Return the cookies of the request's scheme by their unprefixed names."""
+    prefix = HOST_ONLY_COOKIE_PREFIX if _is_https_scope(request.scope) else ""
+    return {
+        name.removeprefix(prefix): value
+        for name, value in request.cookies.items()
+        if name.startswith(prefix)
+    }
+
+
+def build_ui_cookie_header(
+    name: str,
+    value: str,
+    *,
+    max_age_seconds: int,
+    secure: bool,
+) -> str:
     """Return the raw Set-Cookie value for a browser-readable UI cookie."""
     encoded_value = quote(str(value), safe="")
-    return (
+    header = (
         f"{name}={encoded_value}; path={UI_COOKIE_PATH}; "
         f"max-age={max_age_seconds}; SameSite={UI_COOKIE_SAMESITE}"
     )
+    return f"{HOST_ONLY_COOKIE_PREFIX}{header}; Secure" if secure else header
 
 
 def append_ui_cookie(
@@ -75,7 +102,12 @@ def append_ui_cookie(
     request.response_headerlist.append(
         (
             "Set-Cookie",
-            build_ui_cookie_header(name, value, max_age_seconds=max_age_seconds),
+            build_ui_cookie_header(
+                name,
+                value,
+                max_age_seconds=max_age_seconds,
+                secure=_is_https_scope(request.raw_request.scope),
+            ),
         ),
     )
 

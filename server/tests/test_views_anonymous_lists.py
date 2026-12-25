@@ -12,6 +12,7 @@ from ui_user_test_case import UiUserTestCase
 from fishtest.http.settings import ANONYMOUS_LIST_TTL_S, CONTRIBUTORS_PAGE_SIZE
 from fishtest.http.ui_cookies import (
     ACTIVE_RUN_FILTERS_COOKIE_NAME,
+    HOST_ONLY_COOKIE_PREFIX,
     MASTER_ONLY_COOKIE_NAME,
     THEME_COOKIE_NAME,
 )
@@ -285,6 +286,19 @@ class TestVisitorState(_AnonymousListTestCase):
         dark.cookies.set(THEME_COOKIE_NAME, "dark")
         self.assertIn('content="dark light"', dark.get("/nns").text)
         self.assertIn('content="light dark"', self.client.get("/nns").text)
+
+    def test_a_page_over_https_reads_the_host_only_names(self):
+        for prefix, scheme in (
+            (HOST_ONLY_COOKIE_PREFIX, "dark light"),
+            ("", "light dark"),
+        ):
+            visitor = self.new_client()
+            visitor.cookies.set(prefix + THEME_COOKIE_NAME, "dark")
+            visitor.cookies.set(prefix + MASTER_ONLY_COOKIE_NAME, "1")
+            page = visitor.get("https://testserver/nns").text
+            self.assertIn(f'content="{scheme}"', page)
+            box = re.search(r'<input[^>]*id="master_only"[^>]*>', page)[0]
+            self.assertEqual("checked" in box, bool(prefix))
 
     def test_each_master_only_value_has_its_own_list(self):
         master = self.add_net("master", is_master=True)
