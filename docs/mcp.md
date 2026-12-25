@@ -332,7 +332,7 @@ as written, and a word after a minus excludes what holds it.
 | `Host` not served | HTTP `421` |
 | `Origin` present and not served | HTTP `403` |
 | A method other than `POST` | HTTP `405`, `Allow: POST` |
-| A tool the server does not list | JSON-RPC error `-32602`, "Unknown tool: NAME" (HTTP `400` under `2026-07-28`) |
+| A tool the server does not list | JSON-RPC error `-32602`, "Unknown tool: NAME", with HTTP `200`, in either protocol era |
 | Arguments holding a string with an unpaired surrogate escape, such as `"\ud800"`, which no UTF-8 text holds | JSON-RPC error `-32700`, a parse error, with HTTP `400`, in either protocol era |
 | Arguments outside the input schema | a tool error naming the first three failures, each one's place, what the input schema admits there in its own terms (an unexpected key names the keys the tool takes; a value nested past the depth the server reads, such as a filter of 95 levels, asks for fewer levels), and the JSON Schema keyword that refuses it, such as `[maximum]`; a key the tool's schemas do not declare is written `*`, and a path longer than 12 steps names its first and last 6 |
 | A read of `search_actions`, `count_actions`, `list_finished_runs` or `list_related_runs` past its time bound, or a `since` or `until` naming a day the calendar does not hold | a tool error |
