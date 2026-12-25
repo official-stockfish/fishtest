@@ -509,12 +509,13 @@ class TestMcpEndpoint(unittest.TestCase):
             self.assertEqual(response.headers["allow"], "POST", verb)
 
     def test_an_unknown_tool_is_a_json_rpc_error_over_http(self):
-        # Protocol 2026-07-28 carries the error's class in the HTTP status too.
-        for era, status in (("2026-07-28", 400), ("2025-11-25", 200)):
+        # The endpoint reads the request and answers it, so the error is the
+        # result of the call and not an HTTP failure.
+        for era in ("2026-07-28", "2025-11-25"):
             response = self._post(
                 "/mcp", "tools/call", {"name": "nope", "arguments": {}}, era=era
             )
-            self.assertEqual(response.status_code, status, era)
+            self.assertEqual(response.status_code, 200, era)
             self.assertNotIn("result", response.json(), era)
             self.assertEqual(response.json()["error"]["code"], -32602, era)
 
