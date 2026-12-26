@@ -25,7 +25,12 @@ from mcp.types import INVALID_PARAMS
 from pymongo import DESCENDING, TEXT
 from test_schemas import RUN
 from valgebra import Validator, union
-from valgebra_jsonschema import compile_schema, compile_with_fallbacks, interval
+from valgebra_jsonschema import (
+    compile_schema,
+    compile_with_fallbacks,
+    ignored_keywords,
+    interval,
+)
 from valgebra_planning.codemode import feedback, stubs
 from valgebra_planning.contracts import read_contract, read_task
 from valgebra_planning.critic import ProgramError, critique
@@ -844,7 +849,7 @@ class TestMcpContracts(unittest.TestCase):
             for side in ("inputSchema", "outputSchema"):
                 compiler, _ = compile_with_fallbacks(tool[side], tool[side])
                 where = f"{tool['name']} {side}"
-                self.assertEqual(compiler.ignored, set(), where)
+                self.assertEqual(ignored_keywords(tool[side]), [], where)
                 self.assertEqual(compiler.opaque, set(), where)
 
     def test_each_tool_reads_as_read_only_and_closed_world(self):

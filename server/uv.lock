@@ -333,8 +333,8 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.18.1" },
     { name = "uvicorn", specifier = ">=0.58.0" },
     { name = "valgebra", specifier = ">=0.0.44,<0.0.45" },
-    { name = "valgebra-jsonschema", specifier = ">=0.0.18,<0.0.19" },
-    { name = "valgebra-planning", extras = ["mcp"], specifier = ">=0.0.19,<0.0.20" },
+    { name = "valgebra-jsonschema", specifier = ">=0.0.20,<0.0.21" },
+    { name = "valgebra-planning", extras = ["mcp"], specifier = ">=0.0.20,<0.0.21" },
     { name = "zxcvbn", specifier = ">=4.5.0" },
 ]
 
@@ -1016,30 +1016,30 @@ wheels = [
 
 [[package]]
 name = "valgebra-jsonschema"
-version = "0.0.18"
+version = "0.0.20"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-types" },
     { name = "typing-extensions" },
     { name = "valgebra" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/12/87/e8114b6b0d4ab6570229976f10ed75c29df8f2a0b42ed240b27a003c641c/valgebra_jsonschema-0.0.18.tar.gz", hash = "sha256:966f95de223d36b742605a8da81e733cdde5a679ad4fa5e6a2ad813975913c0b", size = 467812, upload-time = "2026-12-24T09:18:23.624Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3c/64/d78383b6a5b7c2474dd5d3f4ac7b7259713fb1b9838cada1a8300efaaa9d/valgebra_jsonschema-0.0.20.tar.gz", hash = "sha256:c1ee79d6a25c61fee335b480a78c8818fd52cb608892ea9322dd62fe3c4e1544", size = 519535, upload-time = "2026-12-26T18:20:01.524Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/09/3c/05313c16ae005a87d071efebba8947f849d5dd72caa49dd6e381086f3921/valgebra_jsonschema-0.0.18-py3-none-any.whl", hash = "sha256:da4f134745091b5382ec5a177542904a0835daa11a57c1fedd1a6ecc0f0b5094", size = 111870, upload-time = "2026-12-24T09:18:22.214Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/7e/cb385761406674dcbe14ae282c3568ebdff8dee54b5b57e3b4080ad1c9c3/valgebra_jsonschema-0.0.20-py3-none-any.whl", hash = "sha256:16eb57c8717a7e179339cf91e8dfdb05963159f9a73152b9e51a0c026ef76062", size = 120597, upload-time = "2026-12-26T18:20:00Z" },
 ]
 
 [[package]]
 name = "valgebra-planning"
-version = "0.0.19"
+version = "0.0.20"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-types" },
     { name = "valgebra" },
     { name = "valgebra-jsonschema" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/17/50/1af34e9dca4b24f6ec9f9790084e766c10e6b9ce782f5fff35db84fba1b9/valgebra_planning-0.0.19.tar.gz", hash = "sha256:b28d0f4536161a930fa9df8250c115cb088c9f0c50f7c10a451a62a85ab78504", size = 1117413, upload-time = "2026-12-24T13:50:43.373Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b3/2c/58fc1e15a497769cd6dd6207bb762c98400b412a19443d759d348cd76312/valgebra_planning-0.0.20.tar.gz", hash = "sha256:2be8b7ac8ce938b9882292cb505f53250aefaffeb76e0579bf94b407275de47c", size = 1196840, upload-time = "2026-12-26T20:49:15.756Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3a/bd/7203cd783148efb97776546ac3b76a989a2832a565ba0e0767458c7f9d76/valgebra_planning-0.0.19-py3-none-any.whl", hash = "sha256:b8aeca138ef3acf8fd9da09283b26894ac95810f091a85707a991d1b4bb71ebc", size = 295806, upload-time = "2026-12-24T13:50:41.8Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/12/d93cd497cced7b45f128e8f4aaeb480afe6cac62f975a01d10e14e9cc65c/valgebra_planning-0.0.20-py3-none-any.whl", hash = "sha256:04d1828132f978b7d60e080c836dd452428d2c1df147a967b6d74d4277849b10", size = 311662, upload-time = "2026-12-26T20:49:14.208Z" },
 ]
 
 [package.optional-dependencies]
