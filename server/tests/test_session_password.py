@@ -54,6 +54,7 @@ class TestSessionFollowsThePassword(UiUserTestCase):
             data={
                 "csrf_token": test_support.extract_csrf_token(page.text),
                 "user": self.username,
+                "action": "password_update" if new_password else "profile_update",
                 "old_password": self.password if old_password is None else old_password,
                 "password": new_password,
                 "password2": new_password,
