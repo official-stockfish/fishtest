@@ -14,6 +14,7 @@ import unicodedata
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from unittest import mock
 
 import test_support
@@ -216,7 +217,7 @@ class TestMcpContracts(unittest.TestCase):
         self.assertIs(record["additionalProperties"], False)
         self.assertEqual(set(record["properties"]), set(mcp_contracts.ACTION_FIELDS))
         stored = {
-            "action": schemas.action_name,
+            "action": Validator(Literal[schemas.ACTION_NAMES]),
             "username": schemas.action_username,
             "worker": union(schemas.long_worker_name, schemas.short_worker_name),
             "run_id": schemas.run_id,

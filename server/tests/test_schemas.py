@@ -13,7 +13,7 @@ import sys
 import unittest
 from datetime import UTC, datetime
 from itertools import combinations
-from typing import Annotated
+from typing import Annotated, Literal
 
 import annotated_types as at
 import bson
@@ -368,8 +368,6 @@ class TestLeaves(unittest.TestCase):
     def test_a_literal_admits_only_its_constants_type(self):
         # A literal admits the values equal to its constant and of its type, so
         # 0 is not 0.0 and 1 is not True.
-        self.assertTrue(s.action_name.is_valid("new_run"))
-        self.assertFalse(s.action_name.is_valid("no_such_action"))
         finished = Validator({"nps": 0.0})
         self.assertTrue(finished.is_valid({"nps": 0.0}))
         self.assertFalse(finished.is_valid({"nps": 0}))
@@ -1139,7 +1137,6 @@ class TestSchemaAlgebra(unittest.TestCase):
             s.run_name,
             s.valid_username,
             s.action_username,
-            s.action_name,
             s.action_message,
             s.worker_message,
             s.short_worker_name,
@@ -1225,12 +1222,11 @@ class TestSchemaAlgebra(unittest.TestCase):
         # it stores.
         self.assertTrue(intersection(s.uint, s.ufloat).is_empty())
 
-    def test_the_action_name_guard_is_redundant(self):
-        # The union alone already decides membership, since every branch pins
-        # its own "action". The guard is kept for the error it produces, and
-        # this proves keeping it does not change the set.
-        guard = s.open_record({"action": s.action_name})
-        self.assertTrue(s.action_schema.is_subtype_of(guard))
+    def test_every_action_names_a_kind_the_log_holds(self):
+        # Every branch pins its own "action", so the union admits the names of
+        # ACTION_NAMES and no other, with no check of the name beside it.
+        named = s.open_record({"action": Literal[s.ACTION_NAMES]})
+        self.assertEqual(s.action_schema.relation_to(named), "subset")
 
     def test_the_action_branches_are_pairwise_disjoint(self):
         # Each branch pins its own "action", so no document is in two of them.
@@ -1240,21 +1236,31 @@ class TestSchemaAlgebra(unittest.TestCase):
         for left, right in combinations(branches, 2):
             self.assertTrue(intersection(left, right).is_empty(), f"{left!r}")
 
-    def test_every_action_branch_is_a_record_under_its_own_name(self):
-        # valgebra reads a union of records by the tag they share only where
-        # every branch is a record, so a rule over one action's keys stands
-        # beside the union rather than in its branch.
-        for branch in s.action_branches:
-            self.assertIsInstance(branch, dict)
-        self.assertEqual(
-            sorted(branch["action"] for branch in s.action_branches),
-            sorted(ACTION_NAMES),
-        )
+    def test_every_action_branch_pins_its_own_name(self):
+        # valgebra reads a union of records by the tag they share, and a branch
+        # under a rule at its record's tag.
+        for name, branch in zip(ACTION_NAMES, s.action_branches, strict=True):
+            named = s.open_record({"action": name})
+            self.assertEqual(Validator(branch).relation_to(named), "subset", name)
+
+    def test_a_refused_action_is_reported_against_the_branch_it_names(self):
+        base = {"_id": OID, "time": 1.0, "username": "user00"}
+        stop = {**base, "action": "stop_run", **ACTION_WITNESSES["stop_run"]}
+        log = {**base, "action": "worker_log", **ACTION_WITNESSES["worker_log"]}
+        for refused, paths in (
+            ({**stop, "message": 1}, [("message",)]),
+            ({**stop, "worker": LONG_WORKER}, [("task_id",)]),
+            ({**log, "message": 1}, [("message",)]),
+            ({**log, "run_id": RUN_ID}, [("run",)]),
+        ):
+            with self.assertRaises(ValidationError) as caught:
+                s.action_schema.validate(refused)
+            found = [error["path"] for error in caught.exception.errors]
+            self.assertEqual(found, paths, repr(refused))
 
     def test_an_action_rule_binds_the_action_it_names(self):
-        # The rules stand beside the union, each under one action's name: the
-        # keys of a stop or a log are held to its own rule, and no other
-        # action's to either.
+        # Each rule stands in one action's branch: the keys of a stop or a log
+        # are held to its own rule, and no other action's to either.
         base = {"_id": OID, "time": 1.0, "username": "user00"}
         stop = {**base, "action": "stop_run", **ACTION_WITNESSES["stop_run"]}
         log = {**base, "action": "worker_log", **ACTION_WITNESSES["worker_log"]}
@@ -1471,6 +1477,25 @@ class TestErrorModel(unittest.TestCase):
             self.assertEqual(
                 [(e["code"], e["path"]) for e in caught.exception.errors],
                 [(code, path)],
+            )
+
+    def test_an_action_no_branch_holds_is_refused_at_its_name(self):
+        # The name tells which record was meant, so without one the report is of
+        # the name alone: every name the union holds, and no branch's fields.
+        document = {"_id": OID, "time": 1.0, "username": "user00", "nn": "x"}
+        names = ", ".join(f"the literal {name!r}" for name in s.ACTION_NAMES)
+        for refused, code, expected in (
+            ({**document, "action": "unknown"}, "union_error", f"one of: {names}"),
+            (document, "missing_key", "required key 'action'"),
+        ):
+            with self.assertRaises(ValidationError) as caught:
+                s.action_schema.validate(refused)
+            self.assertEqual(
+                [
+                    (e["path"], e["code"], e["expected"])
+                    for e in caught.exception.errors
+                ],
+                [(("action",), code, expected)],
             )
 
     def test_a_key_rule_reads_only_a_mapping_its_shape_admits(self):

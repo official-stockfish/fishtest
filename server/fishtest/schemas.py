@@ -522,11 +522,12 @@ ACTION_NAMES = (
     "log_message",
     "worker_log",
 )
-action_name = Validator(Literal[ACTION_NAMES])
 
-# The action documents are a tagged union: every branch is a record pinning its
-# own "action" literal, so the branches are pairwise disjoint, and a check reads
-# the document's "action" once and walks the one record it names.
+# The action documents are a tagged union: every branch pins its own "action"
+# literal, so the branches are pairwise disjoint, and a check reads the
+# document's "action" once and walks the one branch it names. An action no
+# branch holds is refused at that field alone, naming every action. A rule over
+# one action's keys is met with that action's record, and binds no other.
 action_branches = (
     {
         "_id": ObjectId,
@@ -600,17 +601,21 @@ action_branches = (
         "run_id": run_id,
         "run": run_name,
     },
-    {
-        "_id": ObjectId,
-        "time": timestamp,
-        "action": "stop_run",
-        "username": action_username,
-        "run_id": run_id,
-        "run": run_name,
-        "message": action_message,
-        "worker?": long_worker_name,
-        "task_id?": task_id,
-    },
+    intersection(
+        {
+            "_id": ObjectId,
+            "time": timestamp,
+            "action": "stop_run",
+            "username": action_username,
+            "run_id": run_id,
+            "run": run_name,
+            "message": action_message,
+            "worker?": long_worker_name,
+            "task_id?": task_id,
+        },
+        # A stop attributed to a task names the worker that ran it.
+        implies(at_least_one_of("worker", "task_id"), has("worker", "task_id")),
+    ),
     {
         "_id": ObjectId,
         "time": timestamp,
@@ -670,37 +675,24 @@ action_branches = (
         "worker?": long_worker_name,
         "message": action_message,
     },
-    {
-        "_id": ObjectId,
-        "time": timestamp,
-        "action": "worker_log",
-        "username": action_username,
-        "worker": long_worker_name,
-        "message": action_message,
-        "run_id?": run_id,
-        "run?": run_name,
-        "task_id?": task_id,
-    },
-)
-
-# The recognized names are asserted beside the union, so an unknown action fails
-# there rather than against every branch. A rule over one action's keys stands
-# beside the union too, under that action's name: a branch that is a meet is no
-# record, and the union would be walked branch by branch.
-action_schema = intersection(
-    open_record({"action": action_name}),
-    union(*action_branches),
-    # A stop attributed to a task names the worker that ran it.
-    implies(
-        open_record({"action": "stop_run"}),
-        implies(at_least_one_of("worker", "task_id"), has("worker", "task_id")),
-    ),
-    # A log attributed to a run names it both ways.
-    implies(
-        open_record({"action": "worker_log"}),
+    intersection(
+        {
+            "_id": ObjectId,
+            "time": timestamp,
+            "action": "worker_log",
+            "username": action_username,
+            "worker": long_worker_name,
+            "message": action_message,
+            "run_id?": run_id,
+            "run?": run_name,
+            "task_id?": task_id,
+        },
+        # A log attributed to a run names it both ways.
         implies(at_least_one_of("run_id", "run", "task_id"), has("run_id", "run")),
     ),
 )
+
+action_schema = union(*action_branches)
 
 
 # The /api/actions body is the one request this module cannot describe as a

@@ -164,13 +164,14 @@ Core rules:
     `settled | Validator(Annotated[str, at.Predicate(rule)])`. A union asks the
     branch that runs a predicate only of a value its other branches refuse, so
     the predicate reads what `settled` leaves.
-- Write a union of documents that one field tells apart as plain records, each
-    pinning that field to its own literal. valgebra then reads the field once and
-    walks the one record it names. A branch that is an `intersection` is no
-    record: the whole union is walked branch by branch, and a refused document of
-    that branch is reported against another branch's fields. State a rule over one
-    branch beside the union, under the branch's name, as `action_schema` does:
-    `implies(open_record({"action": name}), rule)`.
+- Write a union of documents that one field tells apart as records, each pinning
+    that field to its own literal. valgebra then reads the field once, walks the
+    one branch it names, and reports a refused document against that branch. A
+    document whose field no branch pins, or that lacks it, is refused at that
+    field alone, naming every branch's literal, so write no check of the field
+    beside the union. Meet a rule over one branch's keys with that branch's record,
+    `intersection(record, rule)`, as `action_branches` does: the rule is asked of
+    that branch's documents alone.
 - Write a predicate as a named function. A refusal names the rule by its
     qualified name, `expected a passing is_legacy_username`, where a lambda
     reads `<lambda>`. A rule that can say what is wrong raises with that
