@@ -1520,7 +1520,11 @@ class TestErrorModel(unittest.TestCase):
         del run["tasks"]
         with self.assertRaises(ValidationError) as caught:
             s.runs_schema.validate(run)
-        self.assertEqual({e["code"] for e in caught.exception.errors}, {"missing_key"})
+        # The record and a rule beside it both require the tasks: one failure.
+        self.assertEqual(
+            [(e["code"], e["path"]) for e in caught.exception.errors],
+            [("missing_key", ("tasks",))],
+        )
 
 
 if __name__ == "__main__":

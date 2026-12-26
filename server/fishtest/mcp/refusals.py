@@ -24,7 +24,7 @@ from typing import Any
 
 from valgebra import ValidationError
 from valgebra_jsonschema import Compiler, admitted, branches
-from valgebra_planning.contracts import Failure, contract_names, failed
+from valgebra_planning.contracts import Failure, failed
 
 from fishtest.mcp.contracts import CONTRACTS
 
@@ -128,7 +128,7 @@ def refusal(name: str, arguments: dict[str, Any]) -> str:
     found = failed(
         contract.accepts,
         arguments,
-        contract_names(contract),
+        contract.names(),
         contract.schemas[0],
         asserted=contract.asserted,
     )

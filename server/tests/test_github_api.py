@@ -350,7 +350,7 @@ class ApiCacheRestoreTests(unittest.TestCase):
         }
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             self.assertEqual(self._restore(stored), {})
-        self.assertIn(f"{REPORT_LIMIT} validation errors:", printed.getvalue())
+        self.assertIn(f"(stopped at limit={REPORT_LIMIT}):", printed.getvalue())
 
     def test_the_restored_cache_survives_a_save_round_trip(self):
         kvstore = {}

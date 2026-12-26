@@ -83,7 +83,8 @@ from fishtest.constants import (
 # The failures a report lists of a document whose size nothing here bounds, such
 # as a run or a worker's request: the full report's first ones, in its order.
 # The walk stops there, so neither its cost nor its text grows with the failures
-# past them. Its own count, "5 validation errors", is of the failures listed.
+# past them, and the report opens by saying so: "the first 5 validation errors
+# (stopped at limit=5):".
 REPORT_LIMIT = 5
 
 # Compositions over the lattice.

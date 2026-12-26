@@ -521,7 +521,7 @@ class TestHttpApi(unittest.TestCase):
             response,
             status_code=400,
             path="/api/request_task",
-            contains="5 validation errors",
+            contains="the first 5 validation errors (stopped at limit=5):\n",
         )
         self.assertEqual(body["error"].count("extra_forbidden"), REPORT_LIMIT)
 

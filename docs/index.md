@@ -130,8 +130,9 @@ the updated `uv.lock`.
 valgebra-planning each below its next minor release. A 0.0.x minor can change
 which schemas build, so `uv lock --upgrade-package valgebra` stays within the
 current minor, and taking the next one raises both bounds and runs the server
-tests on it. Each companion package names the lowest valgebra it runs on, so a
-companion's next minor can need valgebra's.
+tests on it. Each companion package names the lowest valgebra it runs on and no
+highest: a companion's next minor can need valgebra's, and valgebra's next minor
+can take out a name the companion's release calls. Raise the three together.
 
 ### Pre-commit hooks
 

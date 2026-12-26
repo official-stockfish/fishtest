@@ -98,7 +98,8 @@ def without_password(error):
     ]
     if len(lines) == 1:
         return lines[0]
-    return f"{len(lines)} validation errors:\n" + "\n".join(lines)
+    # Of several failures, the report's first line is their count alone.
+    return "\n".join([str(error).partition("\n")[0], *lines])
 
 
 class GenericApi:

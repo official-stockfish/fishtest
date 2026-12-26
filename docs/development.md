@@ -179,11 +179,11 @@ Core rules:
 - Pass `limit=REPORT_LIMIT` to `validate`, `ensure` or `load` where the
     structure is unbounded (a run document, the caches, a worker's request):
     the report lists the full report's first failures and the walk stops there,
-    so neither grows with the rest. Its "5 validation errors" counts the
-    failures listed. Pass `limit=1` where one failure is all the reader uses,
-    and let the small documents aggregate every failure. A reader that acts on
-    each failure takes the full report: the legacy usernames' loader drops every
-    entry the report names.
+    so neither grows with the rest. Its first line says where it stopped: "the
+    first 5 validation errors (stopped at limit=5):". Pass `limit=1` where one
+    failure is all the reader uses, and let the small documents aggregate every
+    failure. A reader that acts on each failure takes the full report: the
+    legacy usernames' loader drops every entry the report names.
 - A mapping clause's key is a type, a `Literal`, or a `str` narrowed by a
     pattern or a length. Key a mapping of run ids by the pattern itself,
     `{run_id: V}`, and a relation reads its keys. Keys that take one value schema
