@@ -172,6 +172,14 @@ Core rules:
     beside the union. Meet a rule over one branch's keys with that branch's record,
     `intersection(record, rule)`, as `action_branches` does: the rule is asked of
     that branch's documents alone.
+- Write a rule that one field's constant decides as the same union, one
+    `open_record` for each constant, and meet it with the document's record, as
+    `runs_schema` does for a finished run and an unfinished one. A check reads
+    the field and walks the one record it names, and a refusal names the field
+    that breaks the rule, not the one that chose the record. Where each kind of
+    document holds keys of its own, write whole records over the fields they
+    share, as `task_schema` does with `running_task_schema` and
+    `stopped_task_schema`. Keep `implies` for a rule on the presence of a key.
 - Write a predicate as a named function. A refusal names the rule by its
     qualified name, `expected a passing is_legacy_username`, where a lambda
     reads `<lambda>`. A rule that can say what is wrong raises with that
@@ -197,7 +205,7 @@ Core rules:
     puts the clause `anything: anything` beside them. A record says its own
     openness, so a nested record that admits them is an `open_record` too, and so
     are the condition and the consequent of a rule that reads a few fields:
-    `implies(open_record({"failed": True}), open_record({"failures": suint}))`.
+    `implies(has("bad"), open_record({"stats": zero_results_schema}))`.
     Beside a mapping's clauses, that clause frees every key they leave. Where a
     tolerant reader must keep the keys, open the values instead:
     `{book: open_record(fields)}`.
