@@ -195,7 +195,6 @@ order (outermost first in the request path):
 | 3 | `RejectNonPrimaryWorkerApiMiddleware` | Returns 503 for worker API on non-primary instances |
 | 4 | `AttachRequestStateMiddleware` | Copies `app.state` handles to `request.state`; stamps `request_started_at` |
 | 5 | `ShutdownGuardMiddleware` | Returns 503 for all requests during shutdown |
-| 6 | `HeadMethodMiddleware` | Converts HEAD to GET and strips response body (RFC 9110 Section 9.3.2) |
 
 All middleware classes are pure ASGI (`__call__(self, scope, receive, send)`).
 None use Starlette's `BaseHTTPMiddleware`.

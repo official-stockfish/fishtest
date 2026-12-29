@@ -112,13 +112,27 @@ class TestViewRouteMethods(unittest.TestCase):
         self.assertEqual(response.status_code, 405)
         self.assertEqual(response.headers.get("allow"), "GET, HEAD")
 
-    def test_get_only_ui_route_still_accepts_head(self):
+    def test_head_answers_with_the_headers_of_get(self):
         client = self._build_client()
 
-        response = client.head("/tests")
+        # A rendered page, a redirect of a view, and the direct route.
+        for path, status in (("/tests", 200), ("/tests/run", 302), ("/", 302)):
+            with self.subTest(path=path):
+                get = client.get(path, follow_redirects=False)
+                head = client.head(path, follow_redirects=False)
+                self.assertEqual(get.status_code, status)
+                self.assertEqual(head.status_code, status)
+                self.assertEqual(head.content, b"")
+                for name in ("cache-control", "content-type", "location", "vary"):
+                    self.assertEqual(head.headers.get(name), get.headers.get(name))
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.content, b"")
+    def test_post_only_ui_route_rejects_head(self):
+        client = self._build_client()
+
+        response = client.head("/tests/stop")
+
+        self.assertEqual(response.status_code, 405)
+        self.assertEqual(response.headers.get("allow"), "POST")
 
     def test_options_is_not_part_of_ui_route_contract(self):
         client = self._build_client()

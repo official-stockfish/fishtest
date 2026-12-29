@@ -39,8 +39,8 @@ registers it on the FastAPI router.
 When `request_method` is omitted, the route is read-only and registered as
 `GET` only. The small set of endpoints that render a form on `GET` and process
 it on `POST` opt into `GET, POST` explicitly, while pure mutations stay
-`POST` only. `HEAD` works on `GET` routes through middleware compatibility,
-but generic `OPTIONS` is not part of the UI route contract and returns `405`.
+`POST` only. A `GET` route also answers `HEAD`, with the headers of its `GET`.
+`OPTIONS` is not part of the UI route contract and returns `405`.
 
 ## Registered routes
 

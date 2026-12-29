@@ -41,7 +41,6 @@ from fishtest.http.errors import install_error_handlers
 from fishtest.http.middleware import (
     AttachRequestStateMiddleware,
     ClearInvalidSessionMiddleware,
-    HeadMethodMiddleware,
     RejectNonPrimaryWorkerApiMiddleware,
     ShutdownGuardMiddleware,
 )
@@ -230,7 +229,6 @@ def create_app() -> FastAPI:
 
     install_error_handlers(app)
 
-    app.add_middleware(cast("MiddlewareFactory", HeadMethodMiddleware))
     app.add_middleware(cast("MiddlewareFactory", ShutdownGuardMiddleware))
     app.add_middleware(cast("MiddlewareFactory", AttachRequestStateMiddleware))
     app.add_middleware(

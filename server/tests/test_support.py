@@ -115,7 +115,6 @@ def build_test_app(*, rundb: Any, include_api: bool, include_views: bool):
         from fishtest.http.middleware import (
             AttachRequestStateMiddleware,
             ClearInvalidSessionMiddleware,
-            HeadMethodMiddleware,
             ShutdownGuardMiddleware,
         )
         from fishtest.http.session_middleware import FishtestSessionMiddleware
@@ -133,7 +132,6 @@ def build_test_app(*, rundb: Any, include_api: bool, include_views: bool):
 
     install_error_handlers(app)
 
-    app.add_middleware(HeadMethodMiddleware)
     app.add_middleware(ShutdownGuardMiddleware)
     app.add_middleware(AttachRequestStateMiddleware)
     app.add_middleware(ClearInvalidSessionMiddleware)

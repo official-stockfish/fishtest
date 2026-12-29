@@ -115,14 +115,13 @@ class MyMiddleware:
 
 Current middleware stack (all are pure ASGI):
 - Installation order in `app.add_middleware(...)`:
-    `HeadMethodMiddleware` -> `ShutdownGuardMiddleware` ->
-    `AttachRequestStateMiddleware` ->
+    `ShutdownGuardMiddleware` -> `AttachRequestStateMiddleware` ->
     `RejectNonPrimaryWorkerApiMiddleware` -> `ClearInvalidSessionMiddleware` ->
     `FishtestSessionMiddleware`
 - Runtime order (outermost -> innermost):
     `FishtestSessionMiddleware` -> `ClearInvalidSessionMiddleware` ->
     `RejectNonPrimaryWorkerApiMiddleware` -> `AttachRequestStateMiddleware` ->
-    `ShutdownGuardMiddleware` -> `HeadMethodMiddleware`
+    `ShutdownGuardMiddleware`
 
 **Request form limits** (DOS protection): `_check_form_body` answers a body
 longer than `UI_FORM_BODY_MAX_BYTES` (`UI_UPLOAD_BODY_MAX_BYTES` for `/upload`)
