@@ -90,20 +90,15 @@ REPORT_LIMIT = 5
 # Compositions over the lattice.
 
 
-def implies(condition, then, otherwise=anything):
-    """A value in `condition` must also be in `then`, else in `otherwise`.
+def implies(condition, then):
+    """A value in `condition` must also be in `then`.
 
-    The union of two intersections: a value either matches the condition and
-    must then satisfy the consequent, or fails the condition and must satisfy
-    the alternative. With no alternative the set is "outside the condition, or
-    in the consequent", which asks the condition once of every value.
+    The set is "outside the condition, or in the consequent", which asks the
+    condition once of every value. A rule that a field's own constant decides is
+    the union of one `open_record` for each constant instead: a check reads the
+    field and walks the one record it names.
     """
-    if otherwise is anything:
-        return union(complement(condition), then)
-    return union(
-        intersection(condition, then),
-        intersection(complement(condition), otherwise),
-    )
+    return union(complement(condition), then)
 
 
 def has(*names):
@@ -1257,30 +1252,36 @@ run_args_schema = intersection(
     at_most_one_of("sprt", "spsa"),
 )
 
-task_schema = intersection(
+# The fields a task holds whether it runs or has stopped.
+task_fields = {
+    "num_games": game_count,
+    "last_updated": datetime_utc,
+    "start": uint,
+    "stats": results_schema,
+    "worker_info": worker_info_schema_runs,
+}
+
+# A task is one of two records, told apart by "active": a check reads the field
+# once and walks the record it names.
+running_task_schema = Validator(
     {
-        "num_games": game_count,
-        "active": bool,
-        "last_updated": datetime_utc,
-        "start": uint,
-        "bad?": True,
-        "stats": results_schema,
+        **task_fields,
+        "active": True,
+        # Only a running task holds the SPSA state it is playing with.
         "spsa_params?": {
             "iter": uint,
             # One bit per tuned parameter; the run-level rule below decides
             # the length, which only the run's own parameter list fixes.
             "packed_flips": bytes,
         },
-        "worker_info": worker_info_schema_runs,
-    },
-    # A task marked bad has been stopped and its games discounted.
-    implies(
-        has("bad"),
-        open_record({"active": False, "stats": zero_results_schema}),
-    ),
-    # Only a running task holds the SPSA state it is playing with.
-    implies(has("spsa_params"), open_record({"active": True})),
+    }
 )
+stopped_task_schema = intersection(
+    {**task_fields, "active": False, "bad?": True},
+    # A task marked bad has its games discounted.
+    implies(has("bad"), open_record({"stats": zero_results_schema})),
+)
+task_schema = union(running_task_schema, stopped_task_schema)
 
 bad_task_schema = Validator(
     {
@@ -1331,20 +1332,26 @@ runs_schema = Validator(
             },
             # The conjuncts below constrain a few fields each, so each record is
             # an open one: a field a conjunct does not name is the other
-            # conjuncts' business.
-            implies(open_record({"failed": True}), open_record({"failures": suint})),
-            implies(
-                open_record({"approved": True}),
-                open_record({"approver": username}),
-                open_record({"approver": ""}),
+            # conjuncts' business. Each is a union told apart by one field, so a
+            # check reads that field and walks the one record it names.
+            union(
+                open_record({"failed": True, "failures": suint}),
+                open_record({"failed": False}),
             ),
-            implies(open_record({"is_green": True}), open_record({"is_yellow": False})),
-            implies(open_record({"is_yellow": True}), open_record({"is_green": False})),
-            implies(
-                open_record({"finished": True}),
+            union(
+                open_record({"approved": True, "approver": username}),
+                open_record({"approved": False, "approver": ""}),
+            ),
+            # A run is green or yellow, or neither.
+            union(
+                open_record({"is_green": True, "is_yellow": False}),
+                open_record({"is_green": False}),
+            ),
+            union(
                 # A finished run holds no worker and burns no cores.
                 open_record(
                     {
+                        "finished": True,
                         "workers": 0,
                         "cores": 0,
                         "nps": 0.0,
@@ -1355,6 +1362,7 @@ runs_schema = Validator(
                 # An unfinished run has not reached a verdict.
                 open_record(
                     {
+                        "finished": False,
                         "is_green": False,
                         "is_yellow": False,
                         "failed": False,

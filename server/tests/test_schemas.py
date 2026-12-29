@@ -394,21 +394,15 @@ class TestAlgebraRecipes(unittest.TestCase):
         self.assertFalse(schema.is_valid({"a": True, "b": 2}))
         self.assertTrue(schema.is_valid({"a": False, "b": 2}))
 
-    def test_implies_without_an_alternative_admits_what_the_condition_leaves(self):
-        # With no alternative the rule is "outside the condition, or in the
-        # consequent", the set the two intersections with `anything` denote.
+    def test_implies_admits_what_the_condition_leaves(self):
+        # The rule is "outside the condition, or in the consequent", the set
+        # the two intersections denote.
         condition, then = s.has("a"), s.has("b")
         spelled_out = union(
             intersection(condition, then),
             intersection(complement(condition), anything),
         )
         self.assertTrue(s.implies(condition, then).is_equivalent(spelled_out))
-        # An alternative binds the values outside the condition.
-        either = s.implies(
-            s.open_record({"a": True}), s.open_record({"b": 1}), s.open_record({"b": 2})
-        )
-        self.assertTrue(either.is_valid({"a": False, "b": 2}))
-        self.assertFalse(either.is_valid({"a": False, "b": 1}))
 
     def test_list_of_is_the_fixed_length_list(self):
         self.assertTrue(
@@ -779,6 +773,58 @@ class TestRunsSchema(unittest.TestCase):
         s.runs_schema.validate(run, limit=1)
         run["tasks"][0]["active"] = True
         self.assertFalse(s.runs_schema.is_valid(run))
+
+    def test_a_task_is_read_by_whether_it_runs(self):
+        # "active" names the record a task is read by, so a key of the other
+        # record is refused at that key, and a bad task at the games it counts.
+        for schema, active in (
+            (s.running_task_schema, True),
+            (s.stopped_task_schema, False),
+        ):
+            named = s.open_record({"active": active})
+            self.assertEqual(schema.relation_to(named), "subset", active)
+        running = {**TASK, "active": True}
+        stopped = {**TASK, "active": False}
+        flips = {"iter": 0, "packed_flips": b"\x80"}
+        played = {**ZERO_RESULTS, "wins": 2, "pentanomial": [0, 0, 0, 0, 1]}
+        for task in (
+            running,
+            {**running, "spsa_params": flips},
+            {**running, "stats": played},
+            stopped,
+            {**stopped, "stats": played},
+            {**stopped, "bad": True, "stats": ZERO_RESULTS},
+        ):
+            self.assertIn(task, s.task_schema)
+        for task, paths in (
+            ({**running, "bad": True}, {("bad",)}),
+            ({**stopped, "spsa_params": flips}, {("spsa_params",)}),
+            (
+                {**stopped, "bad": True, "stats": played},
+                {("stats", "wins"), ("stats", "pentanomial", 4)},
+            ),
+            ({**running, "active": 1}, {("active",)}),
+        ):
+            with self.assertRaises(ValidationError) as caught:
+                s.task_schema.validate(task)
+            found = {error["path"] for error in caught.exception.errors}
+            self.assertEqual(found, paths)
+
+    def test_a_run_rule_reports_the_field_that_breaks_it(self):
+        # Each rule reads one field and holds the run to the record it names,
+        # so the report is of that record's fields.
+        for fields, path in (
+            ({"finished": True, "workers": 1}, ("workers",)),
+            ({"finished": False, "is_green": True}, ("is_green",)),
+            ({"approved": True, "approver": ""}, ("approver",)),
+            ({"approved": False, "approver": "user00"}, ("approver",)),
+            ({"is_green": True, "is_yellow": True}, ("is_yellow",)),
+            ({"failed": True, "failures": 0}, ("failures",)),
+        ):
+            with self.assertRaises(ValidationError) as caught:
+                s.runs_schema.validate(run_with(**fields))
+            found = [error["path"] for error in caught.exception.errors]
+            self.assertEqual(found, [path], fields)
 
     def test_a_run_holds_no_infinity_but_a_bad_tasks_residual(self):
         def at_path(run, path):
