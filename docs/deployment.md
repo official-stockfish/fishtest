@@ -1212,7 +1212,10 @@ tool, the call's arguments, and the path and code of the first failure.
 The report gives the documents checked and failing per group, then each failure
 by group, path and code, with the `_id` of the first document that has it. A
 list index prints as `[*]`, so one field failing across many tasks counts under
-one path. Runs are grouped by their `version`.
+one path. A key of the wrong form prints `, key` after its path:
+`['README.md'], key` is the key, and `['README.md']` the value under it. A key
+the document does not declare has the code `extra_forbidden`. Runs are grouped
+by their `version`.
 
 What a failure costs depends on where the server validates the document:
 
