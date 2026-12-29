@@ -587,7 +587,7 @@ async def _dispatch_view(
 
     if isinstance(result, Response):
         commit_session_response(request, session, shim, result)
-        if request.method == "GET":
+        if request.method != "POST":
             # Same URL can serve full page or htmx fragment depending on headers.
             _vary_on_fragment_headers(result)
             result.headers.setdefault("Cache-Control", "no-cache, private")
@@ -612,7 +612,7 @@ async def _dispatch_view(
         response = HTMLResponse("", status_code=204)
 
     commit_session_response(request, session, shim, response)
-    if request.method == "GET":
+    if request.method != "POST":
         # Several UI endpoints return either full-page HTML or fragment HTML
         # for the same URL depending on the fragment-request headers.
         _vary_on_fragment_headers(response)

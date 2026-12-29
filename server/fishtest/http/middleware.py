@@ -19,7 +19,7 @@ from fishtest.http.cookie_session import (
 )
 
 if TYPE_CHECKING:
-    from starlette.types import ASGIApp, Message, Receive, Scope, Send
+    from starlette.types import ASGIApp, Receive, Scope, Send
 
 
 def _external_base_url_from_request(request: Request) -> str:
@@ -29,44 +29,6 @@ def _external_base_url_from_request(request: Request) -> str:
     if host:
         return f"{scheme}://{host}".rstrip("/")
     return str(request.base_url).rstrip("/")
-
-
-class HeadMethodMiddleware:
-    """Convert HEAD requests to GET and strip the response body.
-
-    FastAPI's ``APIRoute`` does not auto-add HEAD for GET routes (unlike
-    plain Starlette's ``Route``).  This middleware restores HTTP-spec
-    compliance (RFC 9110 §9.3.2) so that HEAD works on every GET route.
-
-    Root cause: ``fastapi.routing.APIRoute.__init__`` does not call
-    ``super().__init__()`` and manually sets methods without adding HEAD
-    when GET is present.  Starlette's ``Route.__init__`` adds HEAD
-    automatically (starlette/routing.py line ~241).
-
-    Upstream tracking: https://github.com/fastapi/fastapi/discussions/5765
-
-    Remove this middleware only after FastAPI fixes the gap upstream.
-    """
-
-    def __init__(self, app: ASGIApp) -> None:
-        """Store the downstream ASGI app."""
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Serve HEAD via GET semantics while suppressing the response body."""
-        if scope["type"] != "http" or scope["method"] != "HEAD":
-            await self.app(scope, receive, send)
-            return
-
-        async def send_no_body(message: Message) -> None:
-            if message["type"] == "http.response.body":
-                # Preserve status/headers from the GET handler
-                # while dropping payload bytes.
-                await send({**message, "body": b""})
-                return
-            await send(message)
-
-        await self.app({**scope, "method": "GET"}, receive, send_no_body)
 
 
 class ShutdownGuardMiddleware:

@@ -1412,6 +1412,17 @@ class TestHttpApi(unittest.TestCase):
         self.assertEqual(response.headers.get("content-type"), "application/gzip")
         self.assertEqual(len(response.content), len(pgn_a) + len(pgn_b))
 
+        # HEAD answers with the same headers and does not read the archive.
+        with unittest.mock.patch(
+            "fishtest.rundb.GeneratorAsFileReader.read",
+            return_value=b"",
+        ) as read:
+            head = self.client.head(f"/api/run_pgns/{run_id}.pgn.gz")
+        self.assertEqual(head.status_code, 200)
+        self.assertEqual(head.headers, response.headers)
+        self.assertEqual(head.content, b"")
+        read.assert_not_called()
+
     def test_download_pgn_streaming_response(self):
         run_id = "0123456789abcdef01234567-0"
         raw_pgn = b"pgn-bytes"
