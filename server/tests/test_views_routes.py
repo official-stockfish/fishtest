@@ -110,7 +110,7 @@ class TestViewRouteMethods(unittest.TestCase):
         response = client.post("/tests")
 
         self.assertEqual(response.status_code, 405)
-        self.assertEqual(response.headers.get("allow"), "GET")
+        self.assertEqual(response.headers.get("allow"), "GET, HEAD")
 
     def test_get_only_ui_route_still_accepts_head(self):
         client = self._build_client()
@@ -126,7 +126,7 @@ class TestViewRouteMethods(unittest.TestCase):
         response = client.options("/tests")
 
         self.assertEqual(response.status_code, 405)
-        self.assertEqual(response.headers.get("allow"), "GET")
+        self.assertEqual(response.headers.get("allow"), "GET, HEAD")
 
     def test_login_route_still_accepts_post(self):
         client = self._build_client()
