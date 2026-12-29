@@ -163,7 +163,9 @@ Core rules:
     part as a branch beside the predicate, as `ip_address` does:
     `settled | Validator(Annotated[str, at.Predicate(rule)])`. A union asks the
     branch that runs a predicate only of a value its other branches refuse, so
-    the predicate reads what `settled` leaves.
+    the predicate reads what `settled` leaves, and need decide nothing of what
+    `settled` holds: beside the IPv4 pattern, `ip_address` reads an IPv6 address
+    alone.
 - Write a union of documents that one field tells apart as records, each pinning
     that field to its own literal. valgebra then reads the field once, walks the
     one branch it names, and reports a refused document against that branch. A

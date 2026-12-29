@@ -7,6 +7,7 @@ can express.
 """
 
 import copy
+import ipaddress
 import json
 import math
 import sys
@@ -325,18 +326,31 @@ class TestLeaves(unittest.TestCase):
         )
 
     def test_the_ipv4_pattern_is_what_ipaddress_reads(self):
-        # The pattern settles an IPv4 address with no call into Python, so it
-        # admits the strings `ipaddress` does: every octet of up to three digits
-        # is asked of both, with the spellings either might read otherwise.
+        # The pattern settles an IPv4 address with no call into Python, and the
+        # predicate beside it reads an IPv6 one alone, so the two together admit
+        # the strings `ipaddress` does: every octet of up to three digits is
+        # asked at each place, with the spellings either might read otherwise.
+        def is_read(address):
+            try:
+                ipaddress.ip_address(address)
+            except ValueError:
+                return False
+            return True
+
         octets = [f"{n:0{width}}" for width in (1, 2, 3) for n in range(1000)]
         octets += ["", " 1", "1 ", "+1", "-1", "1_0", "0x1", "\u0661", "1\n"]
-        for octet in octets:
-            for address in (f"{octet}.0.0.1", f"10.0.0.{octet}"):
-                self.assertEqual(
-                    s.ipv4_address.is_valid(address),
-                    s.is_ip_address(address),
-                    repr(address),
-                )
+        places = ("{}.0.0.1", "10.{}.0.1", "10.0.{}.1", "10.0.0.{}", "::ffff:10.0.0.{}")
+        addresses = [place.format(octet) for octet in octets for place in places]
+        addresses += ["", "1.2.3", "1.2.3.4.5", "1.2.3.4/32", "1.2.3.4%1", "::1/64"]
+        for address in addresses:
+            read = is_read(address)
+            self.assertEqual(s.ip_address.is_valid(address), read, repr(address))
+            # An IPv6 address holds a colon, and an IPv4 one none.
+            self.assertEqual(
+                s.ipv4_address.is_valid(address),
+                read and ":" not in address,
+                repr(address),
+            )
 
     def test_an_ipv4_address_is_settled_without_the_predicate(self):
         # A union asks the branch that runs a predicate only of a value its
