@@ -225,9 +225,9 @@ def is_gzip_data(value):
     return value[:2] == b"\x1f\x8b"
 
 
-def is_ip_address(value):
+def is_ipv6_address(value):
     try:
-        ipaddress.ip_address(value)
+        ipaddress.IPv6Address(value)
     except ValueError:
         return False
     return True
@@ -258,11 +258,11 @@ regex_pattern = Validator(Annotated[str, at.Predicate(is_regex_pattern)])
 # A predicate runs Python for every value it is asked of, so a pattern settles
 # the addresses it can spell: an IPv4 address is four numbers to 255, none with
 # a leading zero. A union asks the branch that runs a predicate only of a value
-# its other branches refuse, so `ipaddress` reads the rest, which is where an
-# IPv6 address is.
+# its other branches refuse, so `ipaddress` reads the rest, and reads it as an
+# IPv6 address alone.
 IPV4_NUMBER = r"(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
 ipv4_address = Validator(Annotated[str, Regex(rf"({IPV4_NUMBER}\.){{3}}{IPV4_NUMBER}")])
-ip_address = ipv4_address | Validator(Annotated[str, at.Predicate(is_ip_address)])
+ip_address = ipv4_address | Validator(Annotated[str, at.Predicate(is_ipv6_address)])
 
 # A Mongo ObjectId renders as 24 lowercase hex digits.
 run_id = Validator(Annotated[str, Regex(r"[a-f0-9]{24}")])
@@ -863,11 +863,12 @@ worker_info_schema_runs = Validator(
 
 def valid_results(stats):
     losses, draws, wins = stats["losses"], stats["draws"], stats["wins"]
-    pentas = stats["pentanomial"]
+    # The game pairs by their score, from two losses to two wins.
+    p0, p1, p2, p3, p4 = stats["pentanomial"]
     return (
-        losses + draws + wins == 2 * sum(pentas)
-        and wins - losses == 2 * pentas[4] + pentas[3] - pentas[1] - 2 * pentas[0]
-        and pentas[3] + 2 * pentas[2] + pentas[1] >= draws >= pentas[3] + pentas[1]
+        losses + draws + wins == 2 * (p0 + p1 + p2 + p3 + p4)
+        and wins - losses == 2 * p4 + p3 - p1 - 2 * p0
+        and p3 + 2 * p2 + p1 >= draws >= p3 + p1
     )
 
 
