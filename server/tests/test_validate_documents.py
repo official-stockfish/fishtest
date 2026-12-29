@@ -46,6 +46,24 @@ class TallyTest(unittest.TestCase):
         self.assertEqual(tally.failures, {key: 3})
         self.assertEqual(tally.first, {key: first})
 
+    def test_a_refused_key_counts_apart_from_the_value_under_it(self):
+        # Both stand at one path: the key is no book's name, and the value no
+        # book.
+        tally = Tally()
+        tally.check("books", "books", {"README.md": 1}, schemas.books_schema)
+        self.assertEqual(
+            tally.failures,
+            {
+                ("books", "['README.md'], key", "string_pattern_mismatch"): 1,
+                ("books", "['README.md']", "dict_type"): 1,
+            },
+        )
+
+    def test_an_undeclared_key_is_told_by_its_code(self):
+        tally = Tally()
+        tally.check("tokens", 1, {"token": "x", "zz": 1}, schemas.revoke_token_schema)
+        self.assertEqual(tally.failures, {("tokens", "zz", "extra_forbidden"): 1})
+
     def test_the_report_names_each_failure(self):
         document_id = ObjectId()
         tally = Tally()

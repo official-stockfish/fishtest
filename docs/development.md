@@ -193,6 +193,14 @@ Core rules:
     failure is all the reader uses, and let the small documents aggregate every
     failure. A reader that acts on each failure takes the full report: the
     legacy usernames' loader drops every entry the report names.
+- Read a report's failures from the error's `errors`, each an `ErrorItem`, and
+    annotate a function that takes one with that type. A refused key and the value
+    under it stand at one path: `item.get("part") == "key"` tells the key. The
+    message writes `, key` after its path, but for an undeclared key, which the
+    code `extra_forbidden` tells. A message shows the beginning of the
+    refused value, so a reader that logs or returns a report of a document holding
+    a secret writes that field's failure without its value, as `without_password`
+    does.
 - A mapping clause's key is a type, a `Literal`, or a `str` narrowed by a
     pattern or a length. Key a mapping of run ids by the pattern itself,
     `{run_id: V}`, and a relation reads its keys. Keys that take one value schema

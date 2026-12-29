@@ -4,8 +4,9 @@
 The audit only reads. It checks every unfinished run, user, worker and net,
 and the kvstore entries that carry a schema, and counts each failure by
 collection, path and code. A list index prints as `[*]`, so one field failing
-across many tasks counts under one path. Runs are grouped by version: the
-server logs a failing run older than RUN_VERSION to stdout only.
+across many tasks counts under one path. A key outside the mapping's own keys
+prints `, key` after its path, apart from the value under it. Runs are grouped by
+version: the server logs a failing run older than RUN_VERSION to stdout only.
 
 The server raises on a failing user, worker or net where it validates one:
 a user update, a worker update, a net download. It logs a failing run.
@@ -34,7 +35,7 @@ from datetime import UTC
 
 from bson.codec_options import CodecOptions
 from pymongo import MongoClient
-from valgebra import ValidationError
+from valgebra import ErrorItem, ValidationError
 
 from fishtest import schemas
 from fishtest.mcp.contracts import CONTRACTS
@@ -88,6 +89,17 @@ def path_pattern(path):
     return pattern.removeprefix(".") or "(document)"
 
 
+def failure_place(error: ErrorItem) -> str:
+    """Print where a failure is, a refused key apart from the value under it.
+
+    An undeclared key takes no mark, as in valgebra's own message: its code says
+    that the key is what is refused.
+    """
+    place = path_pattern(error["path"])
+    marked = error.get("part") == "key" and error["code"] != "extra_forbidden"
+    return f"{place}, key" if marked else place
+
+
 class Tally:
     """Documents checked and failures counted, by group, path and code."""
 
@@ -104,7 +116,7 @@ class Tally:
         except ValidationError as e:
             self.failing[group] += 1
             for error in e.errors:
-                key = (group, path_pattern(error["path"]), error["code"])
+                key = (group, failure_place(error), error["code"])
                 self.failures[key] += 1
                 self.first.setdefault(key, document_id)
 
