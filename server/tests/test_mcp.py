@@ -960,10 +960,11 @@ class TestMcpContracts(unittest.TestCase):
                 read += 1
         self.assertGreater(read, 20)
 
-    def test_a_page_is_the_one_argument_left_open(self):
-        # valgebra-planning notes a contract wider than its keywords suggest. A
-        # page is: it takes any page past the last, which holds no run, so no
-        # bound is meant.
+    def test_a_page_and_a_filter_constant_are_the_numbers_left_open(self):
+        # valgebra-planning notes a contract wider than its keywords suggest, at
+        # any depth of an argument. A page is: it takes any page past the last,
+        # which holds no run. A filter's constant is: it is compared and never
+        # stored. So no bound is meant at either.
         noted = [(f.where, f.finding) for f in findings(Library(CONTRACTS, ()))]
         pages = (
             "get_run_consistency",
@@ -973,9 +974,22 @@ class TestMcpContracts(unittest.TestCase):
             "list_finished_runs",
             "list_networks",
         )
-        self.assertEqual(
+        lists = {"$in", "$nin"}
+        operators = mcp_contracts.FILTER_COMPARISON["properties"]
+        constants = [
+            "",
+            *(f'["{op}"]{"[]" if op in lists else ""}' for op in operators),
+        ]
+        self.assertCountEqual(
             noted,
-            [(f"tool {name}", f"{name}.page has no upper bound") for name in pages],
+            [(f"tool {name}", f"{name}.page has no upper bound") for name in pages]
+            + [
+                (f"tool {name}", f"{name}.filter.{field}{at} has no {side} bound")
+                for name in ("count_actions", "search_actions")
+                for field in ACTION_QUERY_FIELDS
+                for at in constants
+                for side in ("lower", "upper")
+            ],
         )
 
     def test_an_integer_argument_is_a_json_integer(self):
