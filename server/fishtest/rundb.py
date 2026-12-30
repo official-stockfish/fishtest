@@ -327,18 +327,16 @@ class RunDb:
             # _id breaks ties so as to not compare `run` dicts, which would be a TypeError.
             user_runs.sort()
             for prio, start_time, _, run in user_runs:
-                if run["workers"] > 0:
-                    p = round(prio)
-                    if p == 0:
-                        normal_tests += 1
-                        if normal_tests > max_user_tests:
-                            run["args"]["priority"] = -1
-                    elif (
-                        p < 0
-                    ):  # In edge cases, maybe some "paused" tests have workers;
-                        # they don't count against the cap but they count against auto-unpausing.
-                        abnormal_tests += 1
-            # After counting running tests, now auto-unpause by start_time
+                p = round(prio)
+                if p == 0:
+                    normal_tests += 1
+                    if normal_tests > max_user_tests:
+                        run["args"]["priority"] = -1
+                elif p < 0 and run["workers"] > 0:
+                    # In edge cases, maybe some "paused" tests have workers;
+                    # they don't count against the cap but they count against auto-unpausing.
+                    abnormal_tests += 1
+            # After counting running tests, now auto-unpause by prio and start_time
             # (also buffer all runs)
             todo = max_user_tests - normal_tests - abnormal_tests
             for prio, start_time, _, run in user_runs:
