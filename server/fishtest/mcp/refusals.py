@@ -12,7 +12,8 @@ result holds it: the result is the server's own. Neither names the value.
 
 Each thread asks one compiler a schema every question: a compiler keeps what it
 read of its document, each part bounded by the document whatever values are
-asked about, and answers one thread at a time.
+asked about, and answers one thread at a time. The words of a schema object are
+kept beside the compilers, once a schema object, so the same bound holds them.
 """
 
 from __future__ import annotations
@@ -35,6 +36,10 @@ FAILURES_SHOWN = 3
 class _Compilers(threading.local):
     def __init__(self) -> None:
         self.held: dict[tuple[str, int], Compiler] = {}
+        # What a refusal expects at a schema object, by the object's identity
+        # and whether the keyword refuses a key: `CONTRACTS` holds each object
+        # as long as the process runs, so no other object takes its identity.
+        self.words: dict[tuple[int, bool], str] = {}
 
 
 _COMPILERS = _Compilers()
@@ -90,6 +95,10 @@ def _listed(words: list[str], last: str) -> str:
     return f"{', '.join(words[:-1])} {last} {words[-1]}"
 
 
+# What a refusal expects where no reader words the schema.
+UNWORDED = "a value its schema admits there"
+
+
 def _admitted(compiler: Compiler, node: Any) -> list[str] | None:
     # What a subschema admits, one phrase for each value or branch. `admitted`
     # words no reference, so a branch that is one, as each comparison of the
@@ -110,25 +119,34 @@ def _admitted(compiler: Compiler, node: Any) -> list[str] | None:
     return phrases
 
 
+def _worded(compiler: Compiler, node: Any, *, refuses_key: bool) -> str:
+    # What a schema object expects: the keys its record takes, where its
+    # keyword refuses a key, and else what it admits.
+    if refuses_key:
+        keys = list(node.get("properties", ())) if isinstance(node, dict) else []
+        return f"no key but {_listed(keys, 'and')}" if keys else "no key"
+    words = _admitted(compiler, node)
+    return UNWORDED if words is None else _listed(words, "or")
+
+
 def _expected(compiler: Compiler, failure: Failure) -> str:
     # The expectation in the terms of the schema the client holds: a missing
-    # key by its name, an unexpected key by the keys its record takes, any
-    # other failure by what the schema object its keyword sits in admits.
+    # key by its name, any other failure by the words of the schema object its
+    # keyword sits in, which the thread keeps.
     if failure.code == "recursion_limit":
         # The value nests past the depth the server reads, which no keyword
         # names and no client counts.
         return "a value that nests fewer levels"
     if failure.keyword == "required" and failure.path:
         return f"required key {failure.path[-1]!r}"
-    if failure.keyword == "additionalProperties" and failure.location:
-        record = compiler.at(failure.location)
-        keys = list(record.get("properties", ())) if isinstance(record, dict) else []
-        return f"no key but {_listed(keys, 'and')}" if keys else "no key"
-    if failure.location:
-        words = _admitted(compiler, compiler.at(failure.location))
-        if words is not None:
-            return _listed(words, "or")
-    return "a value its schema admits there"
+    if not failure.location:
+        return UNWORDED
+    node, words = compiler.at(failure.location), _COMPILERS.words
+    refuses_key = failure.keyword == "additionalProperties"
+    read = (id(node), refuses_key)
+    if read not in words:
+        words[read] = _worded(compiler, node, refuses_key=refuses_key)
+    return words[read]
 
 
 # The steps of a path a refusal names in full: a longer one, such as a filter
