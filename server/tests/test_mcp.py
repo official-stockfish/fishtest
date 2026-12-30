@@ -3,6 +3,7 @@
 import asyncio
 import copy
 import gc
+import itertools
 import json
 import math
 import pathlib
@@ -24,7 +25,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS
 from pymongo import DESCENDING, TEXT
 from test_schemas import RUN
-from valgebra import Validator, union
+from valgebra import ValidationError, Validator, union
 from valgebra_jsonschema import (
     Compiler,
     compile_schema,
@@ -832,6 +833,88 @@ class TestMcpContracts(unittest.TestCase):
         words = refused()
         with mock.patch.object(Compiler, "__init__", side_effect=AssertionError):
             self.assertEqual(refused(), words)
+
+    def test_a_thread_words_a_schema_object_once(self):
+        # Another call refused by the keywords of schema objects a refusal
+        # already worded reads what the thread kept, and names its own path.
+        from fishtest.mcp.refusals import refusal
+
+        one = {"filter": {"time": {"$gt": [], "$x": 1}}}
+        other = {"filter": {"$or": [{"nn": {"$lt": {}, "$y": 1}}]}}
+        words = refusal("search_actions", one)
+        with mock.patch("fishtest.mcp.refusals._worded", side_effect=AssertionError):
+            self.assertEqual(
+                refusal("search_actions", other),
+                words.replace("filter.time.$gt", "filter.$or.0.nn.$lt").replace(
+                    "filter.time.*", "filter.$or.0.nn.*"
+                ),
+            )
+
+    def test_the_words_kept_are_of_the_contracts_own_schema_objects(self):
+        # The words are kept by a schema object's identity, which is its own
+        # only while the object lives: each one is part of a contract.
+        from fishtest.mcp.refusals import _COMPILERS, refusal
+
+        def objects(node):
+            inside = node.values() if isinstance(node, dict) else node
+            yield id(node)
+            for item in inside:
+                if isinstance(item, dict | list):
+                    yield from objects(item)
+
+        refusal("search_actions", self._refused_filter(3))
+        refusal("get_run", {"run_id": 1, "x": 1})
+        held = {i for c in CONTRACTS.values() for i in objects(list(c.schemas))}
+        self.assertTrue(_COMPILERS.words)
+        self.assertLessEqual({node for node, _ in _COMPILERS.words}, held)
+
+    def test_each_failure_is_told_alone_as_the_whole_refusal_tells_it(self):
+        # Compiler.failures reads a whole refusal, so it tells the side an `if`
+        # picks and the branches of a union that share a failure, where
+        # Compiler.located reads one failure. The contracts leave nothing for
+        # it to tell apart: a net's `if` has no `else`, and a filter's term is a
+        # constant or an object. A contract that does fails here.
+        from fishtest.mcp.refusals import FAILURES_SHOWN, _compiler
+
+        date = "2026-12-01 10:00:00.000000+00:00"
+        tested = {"date": date, "run_id": "0" * 24}
+        net = {"name": "nn-0123456789ab.nnue", "user": "u", "uploaded": date}
+        states = {
+            "is_master": (True, False, 1, None),
+            "first_test": (tested, {"date": date}, None),
+            "last_test": (tested, {"date": date, "run_id": "x"}, None),
+            "downloads": (1, -1),
+        }
+        nets = [
+            net | {k: v for k, v in zip(states, row, strict=True) if v is not None}
+            for row in itertools.product(*states.values())
+        ]
+        terms = (1, [1], {"$gt": [1]}, {"$in": 1}, {"$in": [[1]], "$x": 1}, {"$x": {}})
+        filters = [{"time": a, "$or": [{"nn": b}]} for a in terms for b in terms]
+        refused = 0
+        for name, side, values in (
+            (
+                "list_networks",
+                1,
+                [{"page": 1, "total": 1, "networks": [n]} for n in nets],
+            ),
+            ("search_actions", 0, [{"filter": query} for query in filters]),
+        ):
+            contract, compiler = CONTRACTS[name], _compiler(name, side)
+            held = contract.returns if side else contract.accepts
+            for value in values:
+                try:
+                    held.validate(value)
+                except ValidationError as error:
+                    refused += 1
+                    self.assertEqual(
+                        [
+                            compiler.located(failure, value)
+                            for failure in error.errors[:FAILURES_SHOWN]
+                        ],
+                        compiler.failures(error, value, limit=FAILURES_SHOWN),
+                    )
+        self.assertGreater(refused, 100)
 
     def test_values_refused_grow_no_memory(self):
         # A compiler asked where a value fails keeps nothing of the value, so
