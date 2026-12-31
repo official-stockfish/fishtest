@@ -460,8 +460,8 @@ def remaining_hours(run):
         if llr >= llr_bound:
             return 0
 
-        # Assume all tests use default book (UHO_Lichess_4852_v1).
-        book_positions = 2632036
+        # Assume all tests use default book (UHO_Lichess_90110_v1).
+        book_positions = 2000000
         t = scipy.stats.beta(1, 15).cdf(min(played_pairs / book_positions, 1.0))
         expected_games_llr = int(played_games * llr_bound / llr)
         expected_games = min(

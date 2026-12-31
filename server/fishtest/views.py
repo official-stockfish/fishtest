@@ -2895,7 +2895,7 @@ def tests_run(request: _ViewContext) -> dict[str, Any] | RedirectResponse:
     # official_master_sha is up to date
     gh.update_official_master_sha()
 
-    test_book = "UHO_Lichess_4852_v1.epd"
+    test_book = "UHO_Lichess_90110_v1.epd"
     pt_book = "UHO_Lichess_4852_v1.epd"
     master_info = get_master_info(ignore_rate_limit=True)
     setup = tests_run_setup(run_args, master_info, request.rundb.pt_info, test_book)
